@@ -45,7 +45,9 @@ claims = dejwt("https://example.com/jwks.json#kid", token)   # JWKS
 ```
 
 The allowed algorithms are decided by the key, not by the `alg` of the token header. `exp` and `nbf` are
-checked when present. Verify a token in a pipeline:
+checked when present. An HMAC secret must not be empty: `jwt("HS256", "", payload)` is `""` and
+`dejwt("", token)` an empty map, with a warning and `ERRNO` (`jwt: empty HS256 secret`). This also catches an
+unset `ENVIRON["JWT_SECRET"]`. Verify a token in a pipeline:
 
 ```shell
 zawk '{ c = try dejwt(ENVIRON["JWT_SECRET"], $1) else NONE; print length(c) ? c["sub"] : "invalid" }' tokens.txt

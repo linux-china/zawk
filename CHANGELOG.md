@@ -2,6 +2,7 @@
 
 * **Behavior change**: brotli responses are no longer decompressed (reqwest is built without brotli, for a smaller binary). `br` is now removed from an `Accept-Encoding` header set by a script before the request is sent, so `http_get(url, h)` with `h["Accept-Encoding"] = "gzip, deflate, br"` (the value browsers send) asks for `gzip, deflate` and the server falls back to a supported coding; a header with only `br` is dropped and the default one (gzip, deflate, zstd) is sent. A server that still answers with `Content-Encoding: br` gives an `unsupported Content-Encoding "br"` warning instead of the text
 * **Behavior change**: log lines (`log_info()` & co., and `RUST_LOG` output of the dependencies) no longer have a timestamp, and the filter after `/` in `RUST_LOG` (`RUST_LOG=info/foo.*`) is a substring match, not a regex: env_logger is built without its `humantime` and `regex` features
+* **Behavior change**: an empty HMAC secret is refused (jsonwebtoken 12): `jwt("HS256", "", payload)` returns `""` with a `jwt: empty HS256 secret` warning and `ERRNO`, it signed a token anyone could forge before; `dejwt("", token)` gives an empty map with `dejwt: empty secret`. A typical cause is an unset variable, e.g. `ENVIRON["JWT_SECRET"]`. Any non-empty secret works as before
 
 # Version 0.8.0 (2026-11-20)
 

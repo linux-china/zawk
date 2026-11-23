@@ -1371,6 +1371,8 @@ Hmac signature: `HS256`, `HS384`, `HS512`:
 
 - jwt: `jwt("HS256","your-secret-key", payload_map)`
 - dejwt: `dejwt("your-secret-key", token)`, return payload map.
+- The secret must not be empty: `jwt("HS256", "", payload)` returns `""` and `dejwt("", token)` an empty map,
+  both with a warning (`jwt: empty HS256 secret`, `dejwt: empty secret`) and `ERRNO`. Any non-empty secret is accepted.
 
 RSA/ECDSA/EdDSA: `RS256`, `RS384`, `RS512`, `ES256`, `ES384`, `EdDSA`:
 
