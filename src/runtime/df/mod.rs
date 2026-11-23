@@ -587,12 +587,7 @@ fn dispatch(core: &mut crate::interp::Core, op: DfOp, args: &[Vec<u8>]) -> std::
         }
         DfOp::Schema => {
             let df = table(0)?;
-            let schema: Vec<String> = df
-                .columns
-                .iter()
-                .map(|c| format!("{}:{}", schema_name(&c.name), c.type_name()))
-                .collect();
-            Ok(Out::Str(schema.join(",").into_bytes()))
+            Ok(Out::Str(schema_text(&df).into_bytes()))
         }
         DfOp::Describe => Ok(Out::Str(io::describe(&*table(0)?).into_bytes())),
         DfOp::ToCsv => Ok(Out::Str(io::render(&*table(0)?, "csv")?)),
@@ -693,13 +688,27 @@ fn stdout_table(
     rows
 }
 
-/// A column name in the text of `df_schema`: quoted as a CSV field (`"a,b"`, `"x""y"`) when it
-/// holds a `,`, a `:` or a `"`, which would make `name:type,name:type` ambiguous.
+/// The text of `df_schema`: `name:type,name:type`, which `df_new` reads back.
+fn schema_text(df: &DataFrame) -> String {
+    let schema: Vec<String> = df
+        .columns
+        .iter()
+        .map(|c| format!("{}:{}", schema_name(&c.name), c.type_name()))
+        .collect();
+    schema.join(",")
+}
+
+/// A column name in the text of `df_schema`: quoted as a CSV field (`"a,b"`, `"x""y"`) when
+/// `df_new` would not read it back as it is: when it holds a `,`, a `:`, a quote or a
+/// parenthesis, or starts with `$` or a blank (or ends with one).
 fn schema_name(name: &str) -> std::borrow::Cow<'_, str> {
-    if name.contains([',', ':', '"']) {
-        format!("\"{}\"", name.replace('"', "\"\"")).into()
-    } else {
+    let plain = !name.contains([',', ':', '"', '\'', '(', ')'])
+        && !name.starts_with(|c: char| c == '$' || c.is_whitespace())
+        && !name.ends_with(char::is_whitespace);
+    if plain {
         name.into()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\"")).into()
     }
 }
 
@@ -905,6 +914,19 @@ mod tests {
         assert_eq!(schema_name("a,b"), "\"a,b\"");
         assert_eq!(schema_name("t:x"), "\"t:x\"");
         assert_eq!(schema_name("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(schema_name("it's"), "\"it's\"");
+        // `df_new(df_schema(d))` gives back the same columns
+        let names = [
+            "age", "a,b", "t:x", "say \"hi\"", "it's", "'q'", "\"", "\"\"", "a(b", "x)", "$x",
+            " pad ", "size (kb)", "a,\"b\":c'd",
+        ];
+        let mut df = DataFrame::default();
+        for n in names {
+            df.add_column(Column::new(n, None));
+        }
+        let back = ops::new(&schema_text(&df)).unwrap();
+        assert_eq!(back.names(), names);
+        assert_eq!(schema_text(&back), schema_text(&df));
     }
 
     #[test]
