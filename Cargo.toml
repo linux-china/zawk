@@ -207,9 +207,7 @@ codegen-units = 1
 debug = false
 incremental = false
 
-# 依赖默认跟随 release 的 opt-level = 3（热路径上的 serde_json、zstd-sys/liblzma/bzip2、
-# sha2、chrono/jiff、arrow-*、crossbeam-* 等都需要），只把冷门、体积大的依赖改为按体积优化。
-# 新增依赖时默认就是 3；确认不在热路径上、且体积收益明显的包才加到这里。
+# opt-level = 3 for performance, and opt-level = "s" for size.
 [profile.release.package]
 parquet = { opt-level = "s" }
 apache-avro = { opt-level = "s" }
