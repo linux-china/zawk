@@ -207,61 +207,41 @@ codegen-units = 1
 debug = false
 incremental = false
 
-[profile.release.package."*"]
-opt-level = "s"
-
-[profile.release.package.regex]
-opt-level = 3
-[profile.release.package.regex-automata]
-opt-level = 3
-[profile.release.package.regex-syntax]
-opt-level = 3
-[profile.release.package.aho-corasick]
-opt-level = 3
-[profile.release.package.memchr]
-opt-level = 3
-[profile.release.package.simdutf8]
-opt-level = 3
-[profile.release.package.bstr]
-opt-level = 3
-[profile.release.package.hashbrown]
-opt-level = 3
-[profile.release.package.foldhash]
-opt-level = 3
-[profile.release.package.xxhash-rust]
-opt-level = 3
-[profile.release.package.ryu]
-opt-level = 3
-[profile.release.package.itoa]
-opt-level = 3
-[profile.release.package.fast-float2]
-opt-level = 3
-[profile.release.package.crossbeam-channel]
-opt-level = 3
-[profile.release.package.crossbeam-utils]
-opt-level = 3
-[profile.release.package.smallvec]
-opt-level = 3
-[profile.release.package.bumpalo]
-opt-level = 3
-[profile.release.package.tikv-jemalloc-sys]
-opt-level = 3
-[profile.release.package.cranelift-codegen]
-opt-level = 3
-[profile.release.package.cranelift-frontend]
-opt-level = 3
-[profile.release.package.regalloc2]
-opt-level = 3
-[profile.release.package.csv]
-opt-level = 3
-[profile.release.package.csv-core]
-opt-level = 3
-[profile.release.package.zlib-rs]
-opt-level = 3
-[profile.release.package.miniz_oxide]
-opt-level = 3
-[profile.release.package.lz4_flex]
-opt-level = 3
+# 依赖默认跟随 release 的 opt-level = 3（热路径上的 serde_json、zstd-sys/liblzma/bzip2、
+# sha2、chrono/jiff、arrow-*、crossbeam-* 等都需要），只把冷门、体积大的依赖改为按体积优化。
+# 新增依赖时默认就是 3；确认不在热路径上、且体积收益明显的包才加到这里。
+[profile.release.package]
+parquet = { opt-level = "s" }
+apache-avro = { opt-level = "s" }
+calamine = { opt-level = "s" }
+async-nats = { opt-level = "s" }
+rumqttc = { opt-level = "s" }
+redis = { opt-level = "s" }
+mysql = { opt-level = "s" }
+mysql_common = { opt-level = "s" }
+tokio-postgres = { opt-level = "s" }
+postgres-protocol = { opt-level = "s" }
+opendal-core = { opt-level = "s" }
+opendal-service-s3 = { opt-level = "s" }
+reqsign-core = { opt-level = "s" }
+reqsign-aws-core = { opt-level = "s" }
+reqsign-aws-v4 = { opt-level = "s" }
+quick-xml = { opt-level = "s" }
+lettre = { opt-level = "s" }
+jsonwebtoken = { opt-level = "s" }
+rsa = { opt-level = "s" }
+fend-core = { opt-level = "s" }
+evalexpr = { opt-level = "s" }
+fake = { opt-level = "s" }
+sxd-document = { opt-level = "s" }
+sxd-xpath = { opt-level = "s" }
+tl = { opt-level = "s" }
+pulldown-cmark = { opt-level = "s" }
+notify-rust = { opt-level = "s" }
+figlet-rs = { opt-level = "s" }
+clap_builder = { opt-level = "s" }
+# cc 会读取 cargo 的 OPT_LEVEL，所以 bundled SQLite 的 C 代码也会用 -Os 编译
+libsqlite3-sys = { opt-level = "s" }
 
 # The profile that 'cargo dist' will build with
 [profile.dist]
