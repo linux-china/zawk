@@ -9,15 +9,27 @@ use super::column::{Column, Value, cmp_float};
 use super::expr::{self, EvalCtx, Parser, Res, Tok};
 
 /// Splits `s` at the commas that are not inside parentheses or quotes
-/// (`"a, amount:decimal(12,2)"` is two items).
+/// (`"a, amount:decimal(12,2)"` is two items). A quote only opens a quoted name at the start
+/// of a name (the start of an item, after blanks and `$`, or after ` as `), so the `'` of
+/// `it's` is a plain character; inside a quoted name a doubled quote (`""`, `''`) is a literal
+/// quote, as in CSV.
 pub(super) fn split_list(s: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut cur = String::new();
     let (mut depth, mut quote) = (0i32, None);
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
         match (c, quote) {
-            ('"' | '\'', None) => quote = Some(c),
-            (q, Some(open)) if q == open => quote = None,
+            (q, Some(open)) if q == open => {
+                if chars.peek() == Some(&open) {
+                    // `""`: a literal quote, the name goes on
+                    cur.push(c);
+                    cur.push(chars.next().unwrap());
+                    continue;
+                }
+                quote = None;
+            }
+            ('"' | '\'', None) if at_name_start(&cur) => quote = Some(c),
             ('(', None) => depth += 1,
             (')', None) => depth -= 1,
             (',', None) if depth == 0 => {
@@ -34,6 +46,11 @@ pub(super) fn split_list(s: &str) -> Vec<String> {
         .map(|i| i.trim().to_string())
         .filter(|i| !i.is_empty())
         .collect()
+}
+
+/// Whether a quote after `cur` (the text of the item so far) starts a name.
+fn at_name_start(cur: &str) -> bool {
+    cur.trim_start().trim_start_matches('$').is_empty() || cur.ends_with(" as ")
 }
 
 /// A name token of a list: an identifier, `$name`, `$"name"`, `"name"` or `$3`.
@@ -80,13 +97,16 @@ pub(super) fn parse_names(spec: &str) -> Res<Vec<(String, Option<String>)>> {
     }
 }
 
-fn unquote(s: &str) -> String {
+/// A name of a list without its quotes: `"say ""hi"""` is `say "hi"`, `'it''s'` is `it's`.
+pub(super) fn unquote(s: &str) -> String {
     let s = s.trim().trim_start_matches('$');
-    s.strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-        .unwrap_or(s)
-        .to_string()
+    for q in ['"', '\''] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) {
+            let doubled: String = [q, q].iter().collect();
+            return s[1..s.len() - 1].replace(&doubled, &q.to_string());
+        }
+    }
+    s.to_string()
 }
 
 /// The indexes of the columns of `spec` (names or numbers).
@@ -447,6 +467,16 @@ mod tests {
             ]
         );
         assert_eq!(parse_names("user-id").unwrap(), [("user-id".to_string(), None)]);
+        // a quote inside a name is a plain character; `""` in a quoted name is a quote
+        assert_eq!(split_list("it's,b"), ["it's", "b"]);
+        assert_eq!(split_list("\"a,b\":str, $'x,y'"), ["\"a,b\":str", "$'x,y'"]);
+        assert_eq!(split_list("\"say \"\"hi,\"\"\",c"), ["\"say \"\"hi,\"\"\"", "c"]);
+        assert_eq!(unquote("\"say \"\"hi\"\"\""), "say \"hi\"");
+        assert_eq!(unquote("'it''s'"), "it's");
+        assert_eq!(unquote("it's"), "it's");
+        assert_eq!(unquote("\""), "\"");
+        let df = new("it's, \"a,b\":int, \"say \"\"hi\"\"\"").unwrap();
+        assert_eq!(df.names(), ["it's", "a,b", "say \"hi\""]);
     }
 
     #[test]

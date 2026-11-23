@@ -101,8 +101,9 @@ local-ip-address = "0.6"
 # decodes HTTP bodies read with `std::io::Read` as reqwest's `text()` does
 encoding_rs = "0.8"
 mime = "0.3"
-# gzip/deflate/brotli/zstd: responses are decompressed transparently (also when a script sets
-# Accept-Encoding itself), so compressed bytes are never read as text
+# gzip/deflate/zstd: responses are decompressed transparently (also when a script sets
+# Accept-Encoding itself), so compressed bytes are never read as text. brotli is left out for size:
+# `br` is removed from an Accept-Encoding set by a script, and a br body is an error
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "charset", "rustls-no-provider", "gzip", "deflate", "zstd"] }
 async-nats = { version = "0.53", default-features = false, features = ["ring", "kv", "nuid"] }
 confluent-kafka = { version = "1.0", default-features = false, features = ["lz4", "gzip", "snappy", "zstd"] }

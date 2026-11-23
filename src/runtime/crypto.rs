@@ -122,6 +122,11 @@ fn try_jwt<'a>(
     let bad_key = |e: jsonwebtoken::errors::Error| format!("invalid {} key: {}", algorithm, e);
     let encoding_key = match jwt_algorithm {
         Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => {
+            // jsonwebtoken 12 rejects an empty secret (`InvalidKeyFormat`): say why in plain words,
+            // anyone could forge a token signed with an empty HMAC secret
+            if key.is_empty() {
+                return Err(format!("empty {} secret", algorithm));
+            }
             EncodingKey::from_secret(key.as_ref()).map_err(bad_key)?
         }
         Algorithm::ES256 | Algorithm::ES384 => {
@@ -303,6 +308,10 @@ fn verify_jwt(key: &str, token: &str) -> Result<BTreeMap<String, Value>, String>
             )
         })?
     } else if HMAC_ALGORITHMS.contains(&header.alg) {
+        // jsonwebtoken 12 rejects an empty secret, check it first for a clear message
+        if key.is_empty() {
+            return Err("empty secret".to_string());
+        }
         DecodingKey::from_secret(key.as_ref()).map_err(|e| format!("invalid secret: {}", e))?
     } else {
         return Err(format!(
@@ -807,6 +816,33 @@ mod tests {
         assert!(!jwt("HS256", "key", &claims).is_empty());
         claims.insert(Str::from("exp"), Str::from("tomorrow"));
         assert_eq!(jwt("HS256", "key", &claims), "");
+    }
+
+    #[test]
+    fn test_jwt_empty_secret() {
+        // jsonwebtoken 12 rejects an empty HMAC secret: jwt gives "" and dejwt an empty map,
+        // both with a warning and ERRNO; a one-byte secret is still accepted
+        let claims: StrMap<Str> = StrMap::default();
+        claims.insert(Str::from("sub"), Str::from("1"));
+        for alg in ["HS256", "HS384", "HS512", "hs256"] {
+            crate::runtime::set_errno(String::new());
+            assert_eq!(jwt(alg, "", &claims), "", "{alg}");
+            assert!(
+                crate::runtime::errno().contains("empty"),
+                "{alg}: {}",
+                crate::runtime::errno()
+            );
+        }
+        let token = jwt("HS256", "k", &claims);
+        assert!(!token.is_empty());
+        assert_eq!(dejwt("k", &token).get(&Str::from("sub")).as_str(), "1");
+        crate::runtime::set_errno(String::new());
+        assert_eq!(dejwt("", &token).len(), 0);
+        assert!(
+            crate::runtime::errno().contains("empty secret"),
+            "{}",
+            crate::runtime::errno()
+        );
     }
 
     #[test]
