@@ -5,7 +5,7 @@ use confluent_kafka::common::serialization::StringSerializer;
 use confluent_kafka::producer::{KafkaProducer, Producer, ProducerConfig, ProducerRecord};
 use lettre::Transport;
 use reqwest::blocking::Response;
-use reqwest::header::{CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::env;
@@ -191,9 +191,10 @@ fn body_too_large(limit: u64) -> std::io::Error {
 /// The body of `resp` as text, decoded as reqwest's `text()` does: with the `charset` of
 /// `Content-Type`, UTF-8 when absent or unknown, invalid sequences as U+FFFD.
 ///
-/// reqwest decompresses gzip/deflate/br/zstd bodies and then drops `Content-Encoding`; one still
-/// present names a coding it cannot undo (`compress`, `gzip, br`, ...), and such a body is an
-/// error rather than compressed bytes read as text.
+/// reqwest decompresses gzip/deflate/zstd bodies (brotli is not built in) and then drops
+/// `Content-Encoding`; one still present names a coding it cannot undo (`br`, `compress`,
+/// `gzip, br`, ...), and such a body is an error rather than compressed bytes read as text.
+/// `br` is removed from an `Accept-Encoding` set by a script, see `strip_unsupported_codings`.
 pub(crate) fn read_text(resp: Response) -> std::io::Result<String> {
     if let Some(coding) = resp.headers().get(CONTENT_ENCODING) {
         let coding = String::from_utf8_lossy(coding.as_bytes());
@@ -317,12 +318,40 @@ fn guess_body_content_type(body: &[u8]) -> &'static str {
     }
 }
 
+/// `value` of an `Accept-Encoding` header without the codings reqwest cannot decompress (`br`,
+/// brotli is not built in), so a server falls back to gzip & co. instead of sending a body that
+/// `read_text` rejects: `gzip, deflate, br` (the value browsers send) is `gzip, deflate`. `None`
+/// when no coding is left (`br`), then the header is dropped and reqwest sends its own.
+fn strip_unsupported_codings(value: &str) -> Option<String> {
+    let codings: Vec<&str> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|coding| !coding.is_empty())
+        .filter(|coding| {
+            let name = coding.split(';').next().unwrap_or("").trim();
+            !name.eq_ignore_ascii_case("br")
+        })
+        .collect();
+    if codings.is_empty() {
+        None
+    } else {
+        Some(codings.join(", "))
+    }
+}
+
 /// Request headers from an awk array; invalid header names or values are skipped with a warning.
+/// `br` is removed from `Accept-Encoding`, see `strip_unsupported_codings`.
 fn convert_to_http_headers<'a>(headers: &StrMap<'a, Str<'a>>) -> HeaderMap {
     let mut request_headers = HeaderMap::new();
     for name in &headers.to_vec() {
         let name_text = name.to_string();
-        let value_text = headers.get(name).to_string();
+        let mut value_text = headers.get(name).to_string();
+        if name_text.trim().eq_ignore_ascii_case(ACCEPT_ENCODING.as_str()) {
+            match strip_unsupported_codings(&value_text) {
+                Some(value) => value_text = value,
+                None => continue,
+            }
+        }
         match (
             HeaderName::from_bytes(name_text.as_bytes()),
             value_text.parse(),
@@ -1363,6 +1392,59 @@ mod tests {
             .send()
             .unwrap();
         assert_eq!(read_text(resp).unwrap(), text);
+    }
+
+    #[test]
+    fn test_strip_unsupported_codings() {
+        assert_eq!(
+            strip_unsupported_codings("gzip, deflate, br").as_deref(),
+            Some("gzip, deflate")
+        );
+        assert_eq!(
+            strip_unsupported_codings("br;q=1.0, gzip;q=0.8, *;q=0.1").as_deref(),
+            Some("gzip;q=0.8, *;q=0.1")
+        );
+        assert_eq!(strip_unsupported_codings("BR").as_deref(), None);
+        assert_eq!(strip_unsupported_codings(" br , ").as_deref(), None);
+        assert_eq!(strip_unsupported_codings("zstd").as_deref(), Some("zstd"));
+        // a coding that only starts with `br` is kept
+        assert_eq!(strip_unsupported_codings("brx").as_deref(), Some("brx"));
+    }
+
+    #[test]
+    fn test_http_accept_encoding_br_is_removed() {
+        let client = http_client(Duration::from_secs(5));
+        let text = "hello, 世界\n".repeat(50);
+        // `gzip, deflate, br` from the script is sent without `br`, and gzip is decompressed
+        let headers: StrMap<Str> = StrMap::default();
+        headers.insert(Str::from("Accept-Encoding"), Str::from("gzip, deflate, br"));
+        let request_headers = convert_to_http_headers(&headers);
+        assert_eq!(request_headers.get(ACCEPT_ENCODING).unwrap(), "gzip, deflate");
+        let (url, head) = encoded_server("gzip", gzip(text.as_bytes()));
+        let resp = client.get(&url).headers(request_headers).send().unwrap();
+        assert_eq!(read_text(resp).unwrap(), text);
+        let head = head.recv().unwrap().to_ascii_lowercase();
+        assert!(head.contains("accept-encoding: gzip, deflate\r\n"), "{head}");
+        // `br` alone drops the header: reqwest sends its own, without `br`
+        let headers: StrMap<Str> = StrMap::default();
+        headers.insert(Str::from("accept-encoding"), Str::from("br"));
+        let request_headers = convert_to_http_headers(&headers);
+        assert!(request_headers.get(ACCEPT_ENCODING).is_none());
+        let (url, head) = encoded_server("gzip", gzip(text.as_bytes()));
+        let resp = client.get(&url).headers(request_headers).send().unwrap();
+        assert_eq!(read_text(resp).unwrap(), text);
+        let head = head.recv().unwrap().to_ascii_lowercase();
+        let line = head
+            .lines()
+            .find(|line| line.starts_with("accept-encoding:"))
+            .unwrap_or_default()
+            .to_string();
+        assert!(line.contains("gzip") && !line.contains("br"), "{head}");
+        // a br body (a server that ignores Accept-Encoding) is an error, not bytes read as text
+        let (url, _) = encoded_server("br", vec![0x0b, 0x02, 0x80]);
+        let resp = client.get(&url).send().unwrap();
+        let err = read_text(resp).unwrap_err();
+        assert!(body_error(&err).contains("unsupported Content-Encoding"));
     }
 
     #[test]
