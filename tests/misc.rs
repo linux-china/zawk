@@ -4363,10 +4363,10 @@ fn error_messages_are_gawk_style() {
             &["zawk: fatal: line 1, column 21: invalid regex /[/: unbalanced [\n"],
         ),
         (
-            r#"BEGIN { s = "a"; gsub("+", "x", s) }"#,
+            r#"BEGIN { s = "a"; gsub("a{2,1}", "x", s) }"#,
             2,
             &[
-                "zawk: fatal: line 1, column 23: invalid regex /+/: repetition operator missing expression\n",
+                "zawk: fatal: line 1, column 23: invalid regex /a{2,1}/: invalid repetition count range, the start must be <= the end\n",
             ],
         ),
     ];
