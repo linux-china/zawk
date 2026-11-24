@@ -345,6 +345,7 @@ pub fn put_object_bytes(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests {
     use super::*;
 

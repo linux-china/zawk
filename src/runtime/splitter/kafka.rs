@@ -401,6 +401,8 @@ impl MessageSource for Subscription {
 }
 
 #[cfg(test)]
+#[allow(unused_imports)]
+#[allow(dead_code)]
 mod tests {
     use confluent_kafka::common::header::{RecordHeader, RecordHeaders};
     use confluent_kafka::common::serialization::StringSerializer;

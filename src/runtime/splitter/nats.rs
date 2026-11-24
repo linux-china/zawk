@@ -130,6 +130,7 @@ impl MessageSource for Subscription {
 }
 
 #[cfg(test)]
+#[allow(unused_imports)]
 mod tests {
     use super::*;
     use crate::runtime::splitter::LineReader;
@@ -146,6 +147,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_missing_subject() {
         assert!(
             Subscription::new("nats://127.0.0.1:14222")
@@ -162,6 +164,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_unsupported_query() {
         let err = Subscription::new("nats://127.0.0.1:14222/logs?group=a")
             .err()
@@ -182,6 +185,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_read_messages() {
         use crate::runtime::splitter::regex::RegexSplitter;
         let subscription = Subscription::new("nats://127.0.0.1:14222/zawk.test.%3E").unwrap();

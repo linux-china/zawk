@@ -1014,6 +1014,7 @@ fn try_smtp_send(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests {
     use super::*;
     use local_ip_address::local_ip;

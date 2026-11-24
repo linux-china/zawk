@@ -388,6 +388,7 @@ mod sqlite_kv {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests {
     use super::*;
     use async_nats::jetstream;
