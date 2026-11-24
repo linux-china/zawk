@@ -1694,14 +1694,15 @@ fn posix_class(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether `chars[i..]` starts with a valid interval: `{n}`, `{n,}` or `{n,m}`.
+/// Whether `chars[i..]` starts with a valid interval: `{n}`, `{n,}`, `{n,m}`, or the GNU forms
+/// `{,m}` / `{,}` (minimum omitted, meaning 0).
 fn interval_len(chars: &[char], i: usize) -> Option<usize> {
     let mut j = i + 1;
     let start = j;
     while j < chars.len() && chars[j].is_ascii_digit() {
         j += 1;
     }
-    if j == start {
+    if j == start && chars.get(j) != Some(&',') {
         return None;
     }
     if chars.get(j) == Some(&',') {
@@ -1900,7 +1901,12 @@ pub(crate) fn translate(pat: &str) -> Result<String, String> {
             '{' => {
                 match interval_len(&chars, i) {
                     Some(len) if !at_start => {
-                        out.extend(&chars[i..i + len]);
+                        // GNU: an omitted minimum (`{,m}`, `{,}`) means 0.
+                        out.push('{');
+                        if chars[i + 1] == ',' {
+                            out.push('0');
+                        }
+                        out.extend(&chars[i + 1..i + len]);
                         i += len;
                     }
                     _ => {
@@ -1966,7 +1972,11 @@ mod tests {
         assert_eq!(translate(r"\<a\>").unwrap(), r"\b{start}a\b{end}");
         assert_eq!(translate("a{").unwrap(), r"a\{");
         assert_eq!(translate("{").unwrap(), r"\{");
-        assert_eq!(translate("a{,}").unwrap(), r"a\{,\}");
+        // GNU extension: an omitted interval minimum means 0.
+        assert_eq!(translate("a{,}").unwrap(), "a{0,}");
+        assert_eq!(translate("a{,2}").unwrap(), "a{0,2}");
+        assert_eq!(translate("a{}").unwrap(), r"a\{\}");
+        assert_eq!(translate("{,2}").unwrap(), r"\{,2\}");
         assert_eq!(translate("a{2}b{1,}c{1,3}").unwrap(), "a{2}b{1,}c{1,3}");
         // A repetition operator at the start of an expression is a literal, as in gawk.
         assert_eq!(translate("*x").unwrap(), r"\*x");
@@ -2054,7 +2064,12 @@ mod tests {
         assert!(is_match("a.b", "a\nb"));
         assert!(is_match("{", "{"));
         assert!(is_match("a{", "xa{"));
-        assert!(is_match("a{,}", "a{,}"));
+        assert!(is_match("^a{,}$", ""));
+        assert!(is_match("^a{,}$", "aaa"));
+        assert!(is_match("^a{,2}$", ""));
+        assert!(is_match("^a{,2}$", "aa"));
+        assert!(!is_match("^a{,2}$", "aaa"));
+        assert!(!is_match("^a{,0}$", "a"));
         assert!(!is_match("^a{2}$", "a"));
         assert!(is_match(r"\yfoo\y", "a foo b"));
         assert!(!is_match(r"\yfoo\y", "afoob"));
