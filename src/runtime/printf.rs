@@ -497,7 +497,8 @@ fn process_spec(mut w: impl Write, spec: &Spec, arg: &FormatArg) -> Result<()> {
             // Negative values are written as their two's complement, as in gawk.
             let u = match arg.to_integer() {
                 Ok(i) => i as u64,
-                Err(f) if f > 0.0 && f <= u64::MAX as f64 => f as u64,
+                // `u64::MAX as f64` rounds up to 2^64 itself, so the bound must be exclusive.
+                Err(f) if f > 0.0 && f < 18446744073709551616.0 => f as u64,
                 Err(f) => {
                     return match special_float(f, spec.conv) {
                         Some(s) => spec.pad(w, s, <[u8]>::len),
@@ -1068,7 +1069,12 @@ mod tests {
         );
         assert_eq!(
             sprintf!(b"%x|%x|%x", 1.5e19, -1, 2f64.powi(64)),
-            "d02ab486cedc0000|ffffffffffffffff|ffffffffffffffff"
+            "d02ab486cedc0000|ffffffffffffffff|1.84467e+19"
+        );
+        // 2^64 itself does not fit in a u64 and falls back to `%g`; the largest double below it fits.
+        assert_eq!(
+            sprintf!(b"%u|%o|%X|%x", 2f64.powi(64), 2f64.powi(64), 2f64.powi(64), 18446744073709549568.0),
+            "1.84467e+19|1.84467e+19|1.84467e+19|fffffffffffff800"
         );
         // `%g` drops the precision, which also disables the `0` flag (gawk's output).
         assert_eq!(
