@@ -3145,13 +3145,12 @@ mod tests {
         assert_eq!(v["diagnostics"][0]["column"], 21);
         assert_eq!(message(&v, 0), "invalid regex /[/: unbalanced [");
         for prog in [
-            "BEGIN { s = \"a\"; gsub(\"+\", \"x\", s); print s }",
             "BEGIN { s = \"a\"; sub(\"(\", \"x\", s); print s }",
             "BEGIN { print gensub(\"(\", \"x\", \"g\", \"a\") }",
             "BEGIN { print match(\"a\", \"(\") }",
             "BEGIN { print split(\"a\", arr, \"[a\") }",
             "BEGIN { print (\"a\" !~ \"a\" \"(\") }",
-            "$0 ~ \"*\" { print }",
+            "$0 ~ \"[[:nope:]]\" { print }",
         ] {
             assert_eq!(codes(&run(prog)), ["E307"], "{}", prog);
         }
@@ -3161,6 +3160,9 @@ mod tests {
             "BEGIN { print split(\"a[b\", arr, \"[\"), split(\"a+b\", arr, \"+\") }",
             "BEGIN { print split(\"a b\", arr, \" \"), split(\"ab\", arr, \"\") }",
             "BEGIN { s = \"a\"; gsub(\"\\\\+\", \"x\", s); print s }",
+            // A leading repetition operator is a literal, as in gawk.
+            "BEGIN { s = \"a+\"; gsub(\"+\", \"x\", s); print s }",
+            "$0 ~ \"*\" || $0 ~ \"^?\" || $0 ~ \"a|+\" { print }",
         ] {
             assert!(codes(&run(prog)).is_empty(), "{}: {:?}", prog, run(prog));
         }
