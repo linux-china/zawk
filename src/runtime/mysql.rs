@@ -356,6 +356,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_query() {
         let sql = "SELECT id, name FROM people";
         let db_url = "mysql://root:123456@127.0.0.1:3306/test";
@@ -367,6 +368,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_delete_row() {
         let sql = "delete from people where id ='11'";
         let db_url = "mysql://root:123456@127.0.0.1:3306/test";

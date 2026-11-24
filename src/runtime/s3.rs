@@ -393,6 +393,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_s3_get() {
         dotenvy::dotenv().ok();
         let text = get_object(BUCKET, OBJECT_NAME).unwrap();
@@ -400,6 +401,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_s3_put() {
         dotenvy::dotenv().ok();
         let _ = put_object(BUCKET, OBJECT_NAME, BODY).unwrap();

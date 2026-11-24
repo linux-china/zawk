@@ -938,6 +938,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_query() {
         let sql = "SELECT name FROM people";
         let db_url = "postgres://postgres:123456@127.0.0.1:15432/demo_db";
