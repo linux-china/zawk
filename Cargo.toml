@@ -189,6 +189,7 @@ default = ["allow_avx2"]
 # `--no-default-features` to get the SSE2-only kernels.
 allow_avx2 = []
 unstable = []
+network-tests = []
 
 [profile.dev.package."*"]
 # Set the default for dependencies in Development mode.
