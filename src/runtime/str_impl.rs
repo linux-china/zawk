@@ -61,8 +61,13 @@ impl StrTag {
 
 // Why the repr(C)? We may rely on the lengths coming first.
 
+// `packed(8)`: on x86_64 `u128` is 16-byte aligned (since Rust 1.77), but a `Str` is only
+// 8-byte aligned (`StrRep` is two words, and Cranelift stack slots are word aligned). We view
+// `&Str`/`&StrRep` as `&Inline`, so `Inline` must not require more alignment than `StrRep`,
+// otherwise the reference is misaligned (UB; e.g. `movaps` faults on x86_64 debug builds).
+// Fields of `Inline` are only ever read by value, never borrowed.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-#[repr(transparent)]
+#[repr(C, packed(8))]
 struct Inline(u128);
 
 const MAX_INLINE_SIZE: usize = 15;
@@ -168,6 +173,12 @@ struct StrRep<'a> {
     low: u64,
     _marker: PhantomData<&'a ()>,
 }
+
+const _: () = {
+    assert!(mem::align_of::<Inline>() <= mem::align_of::<StrRep>());
+    assert!(mem::size_of::<Inline>() == mem::size_of::<StrRep>());
+    assert!(mem::align_of::<Inline>() <= mem::align_of::<Str>());
+};
 
 impl<'a> Default for StrRep<'a> {
     fn default() -> StrRep<'a> {
