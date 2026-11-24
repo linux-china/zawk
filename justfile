@@ -4,8 +4,8 @@ build:
 # run agent check
 agent-check:
   cargo av
-  cargo test --profile agent
-  cargo build --profile agent
+  cargo ab
+  cargo test --profile agent --features network-tests
 
 # build on Windows platform
 build-windows:
