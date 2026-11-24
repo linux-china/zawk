@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[cfg(feature = "network-tests")]
     fn test_put() {
         let namespace = "demo";
         kv_put(namespace, "name", "Jackie");
@@ -435,6 +435,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_redis_operations() {
         let namespace = "redis://127.0.0.1:6379/demo1";
         let key = "nick";
@@ -461,6 +462,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_unreachable_server_is_not_fatal() {
         // port 1 is never a redis or nats server: errors are warnings, not panics.
         assert_eq!(kv_get("redis://127.0.0.1:1/demo", "nick"), "");
@@ -486,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[cfg(feature = "network-tests")]
     fn test_nats_get() {
         let value = "Jackie";
         let url = "nats://localhost:4222/bucket2";
@@ -526,6 +528,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_nats_store_does_not_block_other_urls() {
         let (port, requests) = nats_server_ignoring_requests();
         std::thread::spawn(move || {

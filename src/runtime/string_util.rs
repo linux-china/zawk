@@ -1381,7 +1381,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[cfg(feature = "network-tests")]
     fn test_read_all_from_s3() {
         dotenvy::dotenv().ok();
         let content = read_all("s3://mj-artifacts/demo.csv");

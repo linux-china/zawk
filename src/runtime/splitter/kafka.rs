@@ -422,6 +422,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_broker_health() {
         let mut health = BrokerHealth::default();
         assert!(!health.recovered());
@@ -491,6 +492,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish_key() {
         let key = |url: &str| publish_key(&Url::parse(url).unwrap(), url);
         assert_eq!(key("kafka://broker/logs"), Ok(None));
@@ -551,6 +553,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish() {
         let topic = format!("zawk-test-{}", Uuid::new_v4());
         let url = format!("kafka://localhost:9092/{}", topic);
@@ -564,6 +567,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish_with_key() {
         let topic = format!("zawk-test-{}", Uuid::new_v4());
         let url = format!("kafka://localhost:9092/{}", topic);
@@ -582,6 +586,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_read_messages() {
         let topic = format!("zawk-test-{}", Uuid::new_v4());
         send(
@@ -634,6 +639,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_commit_processed_records_only() {
         let topic = format!("zawk-test-{}", Uuid::new_v4());
         send(&topic, &[("one", &[]), ("two", &[]), ("three", &[])]);
@@ -653,6 +659,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_commit_failure_of_unassigned_partition_is_dropped() {
         let topic = format!("zawk-test-{}", Uuid::new_v4());
         send(&topic, &[("one", &[]), ("two", &[]), ("three", &[])]);

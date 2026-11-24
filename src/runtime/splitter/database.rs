@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the MySQL server of AGENTS.md"]
+    #[cfg(feature = "network-tests")]
     fn test_mysql_csv() {
         let url = "mysql://root:123456@127.0.0.1:3306/test";
         assert!(csv_of(&format!("{}#people", url)).starts_with("id,name,age\n1,Jackie,48\n"));
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the MySQL server of AGENTS.md"]
+    #[cfg(feature = "network-tests")]
     fn test_mysql_stop_early() {
         use ::mysql::prelude::Queryable;
         let url = "mysql://root:123456@127.0.0.1:3306/test";
@@ -777,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the PostgreSQL server of AGENTS.md"]
+    #[cfg(feature = "network-tests")]
     fn test_postgres_csv() {
         let url = "postgresql://postgres:123456@127.0.0.1:15432/demo_db";
         assert!(csv_of(&format!("{}#people", url)).starts_with("id,name,age\n1,Jackie,48\n"));
@@ -799,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the PostgreSQL server of AGENTS.md"]
+    #[cfg(feature = "network-tests")]
     fn test_postgres_bool() {
         let url = "postgresql://postgres:123456@127.0.0.1:15432/demo_db";
         let sql = "select true as t, false as f, null::bool as n";

@@ -949,7 +949,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the PostgreSQL server of AGENTS.md"]
+    #[cfg(feature = "network-tests")]
     fn test_query_bool() {
         let db_url = "postgres://postgres:123456@127.0.0.1:15432/demo_db";
         let rows = pg_query(db_url, "select true, false", &IntMap::default());
@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[cfg(feature = "network-tests")]
     fn test_delete_row() {
         let sql = "delete from people where id = 11";
         let db_url = "postgres://postgres:123456@127.0.0.1:15432/demo_db";

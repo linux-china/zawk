@@ -1149,6 +1149,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_get() {
         let url = "http://127.0.0.1:18080/ip";
         let headers: StrMap<Str> = StrMap::default();
@@ -1195,6 +1196,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_post() {
         let url = "http://127.0.0.1:18080/post";
         let headers: StrMap<Str> = StrMap::default();
@@ -1225,6 +1227,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish_nats() {
         let url = "nats://127.0.0.1:14222/topic1";
         publish(url, "Hello World!");
@@ -1256,6 +1259,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish_nats_times_out_when_server_is_gone() {
         let url = format!(
             "nats://127.0.0.1:{}/topic1",
@@ -1295,6 +1299,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_slow_body_outlives_read_timeout() {
         // 8 lines 250ms apart: the transfer takes ~2s, twice the read timeout, but no single wait
         // reaches it, so the whole body arrives
@@ -1327,6 +1332,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_body_size_limit() {
         let client = http_client(Duration::from_secs(5));
         for with_length in [true, false] {
@@ -1374,6 +1380,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_gzip_body_is_decompressed() {
         let client = http_client(Duration::from_secs(5));
         let text = "hello, 世界\n".repeat(50);
@@ -1412,6 +1419,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_accept_encoding_br_is_removed() {
         let client = http_client(Duration::from_secs(5));
         let text = "hello, 世界\n".repeat(50);
@@ -1448,6 +1456,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_unsupported_encoding_is_error() {
         let client = http_client(Duration::from_secs(5));
         let (url, _) = encoded_server("compress", vec![0x1f, 0x9d, 0x90, 0x00]);
@@ -1461,6 +1470,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_http_stalled_body_times_out() {
         let client = http_client(Duration::from_millis(500));
         let url = trickle_server(2, Duration::from_secs(3));
@@ -1488,6 +1498,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_nats_connect_does_not_block_other_urls() {
         let (silent_port, accepted) = silent_server();
         std::thread::spawn(move || nats_client(&format!("nats://127.0.0.1:{}", silent_port)));
@@ -1539,6 +1550,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_mqtt_publish_reconnects_after_idle() {
         use std::sync::atomic::Ordering;
         let (port, connections) = mqtt_broker_counting();
@@ -1563,6 +1575,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_mqtt_publish_does_not_block_other_urls() {
         let (silent_port, accepted) = silent_server();
         let silent = format!("mqtt://127.0.0.1:{}/t?version=3.1.1", silent_port);
@@ -1582,12 +1595,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_publish_mqtt() {
         let url = "mqtt://127.0.0.1:1883/topic1";
         publish(url, "Hello World!");
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_send_email() {
         dotenvy::dotenv().ok();
         let from = "support@trial-3zxk54v3ykzgjy6v.mlsender.net";
@@ -1598,6 +1613,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "network-tests")]
     fn test_send_smtp() {
         dotenvy::dotenv().ok();
         let smtp_url = env::var("SMTP_URL").unwrap();

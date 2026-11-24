@@ -378,7 +378,7 @@ mod tests {
 
     /// Reads an object larger than a part, which is downloaded in parallel parts.
     #[test]
-    #[ignore]
+    #[cfg(feature = "network-tests")]
     fn test_s3_reader_parts() {
         use std::io::Read;
         dotenvy::dotenv().ok();
