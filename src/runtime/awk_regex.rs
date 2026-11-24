@@ -1931,8 +1931,16 @@ pub(crate) fn translate(pat: &str) -> Result<String, String> {
                 at_start = true;
             }
             '^' => {
+                // `at_start` stays as it is: a repetition operator right after `^` is a literal.
                 out.push('^');
                 i += 1;
+            }
+            '*' | '+' | '?' if at_start => {
+                // As in gawk, a repetition operator with nothing to repeat is a literal character.
+                out.push('\\');
+                out.push(c);
+                i += 1;
+                at_start = false;
             }
             c => {
                 out.push(c);
@@ -1960,6 +1968,19 @@ mod tests {
         assert_eq!(translate("{").unwrap(), r"\{");
         assert_eq!(translate("a{,}").unwrap(), r"a\{,\}");
         assert_eq!(translate("a{2}b{1,}c{1,3}").unwrap(), "a{2}b{1,}c{1,3}");
+        // A repetition operator at the start of an expression is a literal, as in gawk.
+        assert_eq!(translate("*x").unwrap(), r"\*x");
+        assert_eq!(translate("^*").unwrap(), r"^\*");
+        assert_eq!(translate("^+$").unwrap(), r"^\+$");
+        assert_eq!(translate("^?").unwrap(), r"^\?");
+        assert_eq!(translate("a|+").unwrap(), r"a|\+");
+        assert_eq!(translate("(*)").unwrap(), r"(\*)");
+        assert_eq!(translate("(+a)").unwrap(), r"(\+a)");
+        assert_eq!(translate("+").unwrap(), r"\+");
+        assert_eq!(translate("**").unwrap(), r"\**");
+        assert_eq!(translate("a*b+c?").unwrap(), "a*b+c?");
+        assert_eq!(translate("(?:a)*").unwrap(), "(?:a)*");
+        assert_eq!(translate(r"\52x").unwrap(), r"\*x");
         assert_eq!(translate(r"\101").unwrap(), r"\x{41}");
         // Escapes of operators are operators, as in gawk.
         assert_eq!(translate(r"a\52b").unwrap(), "a*b");
