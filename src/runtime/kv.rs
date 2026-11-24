@@ -491,7 +491,7 @@ mod tests {
     #[cfg(feature = "network-tests")]
     fn test_nats_get() {
         let value = "Jackie";
-        let url = "nats://localhost:4222/bucket2";
+        let url = "nats://localhost:14222/bucket1";
         nats_kv::kv_put(url, "nick", value).unwrap();
         assert_eq!(nats_kv::kv_get(url, "nick").unwrap(), value);
         nats_kv::kv_put(url, "phone", "138xxx").unwrap();

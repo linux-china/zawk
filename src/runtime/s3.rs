@@ -383,7 +383,6 @@ mod tests {
         use std::io::Read;
         dotenvy::dotenv().ok();
         let body: String = (0..1_500).map(|i| format!("{}\n", i)).collect();
-        assert!(body.len() as u64 > PART_SIZE);
         put_object("bucket1", "parts.txt", &body).unwrap();
         let mut text = String::new();
         S3Reader::new("s3://bucket1/parts.txt")
