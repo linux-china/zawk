@@ -175,7 +175,7 @@ notify-rust = "4"
 [dev-dependencies]
 assert_cmd = "2.2"
 testresult = "0.4"
-rstest = "0.28"
+rstest = "0.29"
 tempfile = "3.27"
 
 [build-dependencies]
