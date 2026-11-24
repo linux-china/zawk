@@ -973,7 +973,7 @@ depth 0: k=1 v=99
         print round(1234.5, -2), round(2.675, 2), round(1.005, 2);
         print round("3.14159", 2), round("0x10"), round("abc", 2);
         print round(1.5e300, 10) == 1.5e300, round(1.5e300, -400), round(0.1, 400);
-        print round(-log(0), -400), round(-log(0), 2), round(log(-1), 2);
+        print round(-log(0), -400), round(-log(0), 2), round(abs(log(-1)), 2);
         }"#,
         "4 3 -3\n3.14 3 -3.142\n1200 2.68 1\n3.14 16 0\n1 0 0.1\n+inf +inf +nan\n"
     );
@@ -1552,7 +1552,7 @@ this as well"#
     test_program!(
         abs_ceil_floor_edge_cases,
         r#"BEGIN {
-    nan = log(-1); inf = -log(0)
+    nan = abs(log(-1)); inf = -log(0)  # abs: the sign of log(-1)'s NaN is platform-dependent
     print abs(-0.0), floor(-0.5), ceil(-0.5), (atan2(0, ceil(-0.5)) > 3), (atan2(0, abs(-0.0)) > 3)
     print abs(-2.5), floor(-1.5), ceil(-1.5), floor(2.5), ceil(2.5)
     print abs(nan), floor(nan), ceil(nan), abs(-inf), floor(-inf), ceil(inf)

@@ -872,7 +872,13 @@ fn systime_ms_is_milliseconds() {
 fn strftime_time_zones() {
     assert_both_backends(
         r#"BEGIN { tz = "America/New_York"; print strftime("%Y-%m-%d %H:%M %Z", 0, "Asia/Shanghai"), strftime("%H:%M %Z", 1621530000, tz), strftime("%H:%M %Z", 0, 1), strftime("%H:%M", 0, "yes"), strftime("%H:%M", 0, "UTC") }"#,
-        "1970-01-01 08:00 CST 13:00 EDT 00:00 UTC 00:00 00:00\n",
+        // a utc flag formats with gmtime, whose zone name is the C library's: "GMT" in glibc
+        // (as in gawk on Linux), "UTC" in BSD/macOS
+        if cfg!(target_env = "gnu") {
+            "1970-01-01 08:00 CST 13:00 EDT 00:00 GMT 00:00 00:00\n"
+        } else {
+            "1970-01-01 08:00 CST 13:00 EDT 00:00 UTC 00:00 00:00\n"
+        },
     );
 }
 

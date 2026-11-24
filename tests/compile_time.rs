@@ -1,6 +1,7 @@
 //! Compile time of the cranelift backend must stay roughly linear in the size of the program: a
 //! few hundred lines of awk (reports, log parsing) used to take seconds to JIT.
 use assert_cmd::Command;
+use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -27,11 +28,15 @@ fn line(i: usize, src: &str) -> String {
 }
 
 fn run(prog: &str, backend: &str) -> (String, Duration) {
+    // Pass the program in a file: Linux limits a single argument to 128KiB (MAX_ARG_STRLEN).
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(prog.as_bytes()).unwrap();
     let start = Instant::now();
     let out = Command::cargo_bin("zawk")
         .unwrap()
         .arg(backend)
-        .arg(prog)
+        .arg("-f")
+        .arg(file.path())
         .write_stdin("hello\n")
         .output()
         .unwrap();
