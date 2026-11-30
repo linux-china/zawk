@@ -146,7 +146,7 @@ figlet-rs = "1.0"
 ini = "2.0"
 java-properties = "2"
 time = "0.3.55"
-lettre = { version = "0.11.23", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "rustls-native-certs"] }
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "rustls-native-certs"] }
 thiserror = "2.0.21"
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-rustls-no-provider"] }
 # explicit ring provider for MQTT over TLS: rustls has both ring and aws-lc-rs enabled by other dependencies
