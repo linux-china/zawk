@@ -10,14 +10,21 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use std::sync::Arc;
 
+/// The ring crypto provider. rustls 0.23.48 deprecates it only because ring lacks post-quantum
+/// key exchange; ring is kept on purpose to avoid the aws-lc-rs build dependency.
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(ring_provider())
 }
 
 /// Installs ring as the process-wide default rustls provider; must be called before a reqwest
 /// client is built. Later calls do nothing.
 pub(crate) fn install_default_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
 }
 
 /// TLS config verifying the server certificate against the platform root certificates.
