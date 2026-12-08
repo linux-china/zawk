@@ -203,11 +203,15 @@ fn live_bytes() -> Option<u64> {
     fn counters() -> Option<(ThreadLocal<u64>, ThreadLocal<u64>)> {
         let (allocated, deallocated) = (allocatedp::read().ok()?, deallocatedp::read().ok()?);
         // The counters only move when jemalloc is the global allocator.
-        let before = allocated.get();
+        // SAFETY: read on the thread that owns the counters, while it runs, not in a TLS destructor,
+        // so jemalloc's thread data is live.
+        let before = unsafe { allocated.get() };
         drop(std::hint::black_box(vec![0u8; 4096]));
-        (allocated.get() != before).then_some((allocated, deallocated))
+        (unsafe { allocated.get() } != before).then_some((allocated, deallocated))
     }
-    COUNTERS.with(|c| c.map(|(a, d)| a.get().wrapping_sub(d.get())))
+    // SAFETY: the pointers belong to this thread (`COUNTERS` is thread-local) and are read while it
+    // runs; `with` panics rather than reading after `COUNTERS` is destroyed.
+    COUNTERS.with(|c| c.map(|(a, d)| unsafe { a.get().wrapping_sub(d.get()) }))
 }
 
 #[cfg(not(target_family = "unix"))]
