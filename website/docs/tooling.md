@@ -10,7 +10,7 @@ and check, format and document programs.
 | Command | Purpose |
 |---------|---------|
 | `zawk inspect FILE` | schema, sample rows and column summary of a data file |
-| `zawk functions [FILTER]` | list builtin functions with signatures and examples |
+| `zawk functions [FILTER] [--search QUERY]` | list or fuzzy search builtin functions with signatures and examples |
 | `zawk lint` | parse and type check a program, JSON diagnostics |
 | `zawk fmt` | format AWK programs |
 | `zawk llm FILE... QUESTION` | build an LLM prompt to write a program |
@@ -52,7 +52,13 @@ zawk functions                 # all functions, grouped by category
 zawk functions json            # names containing "json"
 zawk functions Crypto          # one category
 zawk functions --json trim     # one JSON object per function
+zawk functions --search date   # fuzzy search, best matches first
+zawk functions -s "url parse"  # every word must match
 ```
+
+`--search` (`-s`) matches each word, ignoring case, against names (exact, prefix, substring, subsequence such as
+`strftm`, or one typo), categories, summaries, signatures and examples, and lists the best matches first with their
+category. It combines with `FILTER` and `--json`; when nothing matches, the exit status is 1.
 
 ## `zawk lint`
 

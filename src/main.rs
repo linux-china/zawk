@@ -1458,6 +1458,13 @@ fn real_main() {
         .arg(Arg::new("filter")
             .index(1)
             .help("Only list functions whose name contains FILTER, or whose category is FILTER")
+        )
+        .arg(Arg::new("search")
+            .short('s')
+            .long("search")
+            .num_args(1)
+            .value_name("QUERY")
+            .help("Fuzzy search names, categories, summaries and examples (case-insensitive, all words must match), best matches first")
         );
     let lint_cmd = Command::new("lint")
         .about("Check an AWK program for errors without running it, and report them as JSON")
@@ -1868,9 +1875,19 @@ fn real_main() {
     }
     // functions sub command
     if let Some(matches) = matches.subcommand_matches("functions") {
-        let docs = function_docs::find(matches.get_one::<String>("filter").map(|s| s.as_str()));
+        let mut docs = function_docs::find(matches.get_one::<String>("filter").map(|s| s.as_str()));
+        let query = matches.get_one::<String>("search");
+        if let Some(query) = query {
+            docs = function_docs::search(&docs, query);
+            if docs.is_empty() {
+                eprintln!("functions: no function matches '{}'", query);
+                std::process::exit(1);
+            }
+        }
         if matches.get_flag("json") {
             print_ignore!("{}", function_docs::render_ndjson(&docs));
+        } else if query.is_some() {
+            print_ignore!("{}", function_docs::render_ranked(&docs));
         } else {
             print_ignore!("{}", function_docs::render_text(&docs));
         }
