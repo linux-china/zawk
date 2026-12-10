@@ -1606,6 +1606,21 @@ END { print "" }"#,
         @input "5\n18\n39.5\n64\n65\n-3\n"
     );
 
+    // row_hash(c1, c2, ...): a stable xxh64 hash of the columns, keeping their boundaries.
+    test_program!(
+        row_hash_columns,
+        r#"BEGIN {
+    a = row_hash("a", "bc"); b = row_hash("a", "bc")
+    print (a == b), (a != row_hash("ab", "c")), (row_hash("", "x") != row_hash("x", ""))
+    print (row_hash(1) == row_hash("1")), (row_hash(2.5, "") == row_hash("2.5", "")), (row_hash("a" SUBSEP "b") != row_hash("a", "b"))
+    x = 3; print (row_hash(x * 2, "k") == row_hash("6", "k")), (row_hash(x) == row_hash(3)), int(a) == a
+}
+!seen[row_hash($1, $2)]++ { n++ }
+END { print n }"#,
+        "1 1 1\n1 1 1\n1 1 1\n3\n",
+        @input "a b 1\na b 2\nab c 3\na bc 4\n"
+    );
+
     test_program!(map_global_var, r#"
 BEGIN {
 	unused_string_map["a"] = "abc"

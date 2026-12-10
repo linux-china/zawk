@@ -2394,6 +2394,12 @@ impl<'a> CodeGenerator for View<'a> {
         self.bind_val(dst.reflect(), res)
     }
 
+    fn row_hash_n(&mut self, dst: &IntReg, args: &[StrReg]) -> Result<()> {
+        let (addr, num_args) = self.str_ptr_array(args)?;
+        let res = self.call_intrinsic(Op::Intrinsic(external!(row_hash)), &mut [addr, num_args])?;
+        self.bind_val(dst.reflect(), res)
+    }
+
     fn bucket_n(&mut self, dst: &IntReg, x: &FloatReg, edges: &[FloatReg]) -> Result<()> {
         // An array of the edges (f64) on the stack, passed by address and length.
         let len = u32::try_from(edges.len()).expect("too many bucket edges");

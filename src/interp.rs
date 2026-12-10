@@ -2402,6 +2402,13 @@ impl<'a, LR: LineReader> Interp<'a, LR> {
                         let res = self.pick_str(args, runtime::math_util::max);
                         *index_mut(&mut self.strs, dst) = Str::from(res);
                     }
+                    RowHash(dst, args) => {
+                        let cols = args
+                            .iter()
+                            .map(|a| index(&self.strs, a))
+                            .collect::<smallvec::SmallVec<[&Str; 8]>>();
+                        *index_mut(&mut self.ints, dst) = runtime::crypto::row_hash(&cols);
+                    }
                     Bucket(dst, x, edges) => {
                         let x = *index(&self.floats, x);
                         let edges = edges

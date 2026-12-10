@@ -4237,6 +4237,14 @@ where
                             builtins::BUCKET_ARGS,
                         ));
                     }
+                    // row_hash(c1, c2, ...) takes at least 1 column.
+                    builtins::Function::RowHash if args_len < builtins::ROW_HASH_ARGS => {
+                        return Err(builtins::min_arity_error(
+                            &call_name(fname),
+                            args_len,
+                            builtins::ROW_HASH_ARGS,
+                        ));
+                    }
                     // jev(record, instructions) => jev(to_json(record), instructions, jev_threshold)
                     // jev_prob(record, instructions) => jev_prob(to_json(record), instructions)
                     // jev_choice(record, instructions, options) => jev_choice(to_json(record), instructions, to_json(options))

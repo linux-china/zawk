@@ -432,6 +432,7 @@ pub(crate) fn register_all(cg: &mut impl Backend) -> Result<()> {
         [ReadOnly] min(pa_args_ty, int_ty) -> str_ty;
         [ReadOnly] max(pa_args_ty, int_ty) -> str_ty;
         [ReadOnly] bucket(float_ty, iter_int_ty, int_ty) -> int_ty;
+        [ReadOnly] row_hash(pa_args_ty, int_ty) -> int_ty;
         // DataFrames: the registry of tables changes, so none of these is ReadOnly.
         df_call_str(rt_ty, int_ty, pa_args_ty, int_ty) -> str_ty;
         df_call_int(rt_ty, int_ty, pa_args_ty, int_ty) -> int_ty;
@@ -2305,6 +2306,15 @@ pub(crate) unsafe extern "C" fn min(args: *mut usize, num_args: Int) -> U128 {
 pub(crate) unsafe extern "C" fn max(args: *mut usize, num_args: Int) -> U128 {
     guard_panic(stringify!(max), || {
         pick_strs(args, num_args, math_util::max)
+    })
+}
+
+/// `row_hash(cols...)`: `args` points to `num_args` strings (see `CodeGenerator::row_hash_n`).
+pub(crate) unsafe extern "C" fn row_hash(args: *mut usize, num_args: Int) -> Int {
+    guard_panic(stringify!(row_hash), || {
+        let cols: &[&Str] =
+            slice::from_raw_parts(args as *const usize as *const &Str, num_args as usize);
+        runtime::crypto::row_hash(cols)
     })
 }
 

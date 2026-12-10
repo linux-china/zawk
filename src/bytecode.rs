@@ -332,6 +332,8 @@ pub(crate) enum Instr<'a> {
     Max(Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
     // bucket(x, e1, e2, ...): the 1-based index of the interval [e(i), e(i+1)) holding x, else 0.
     Bucket(Reg<Int>, Reg<Float>, Vec<Reg<Float>>),
+    // row_hash(c1, c2, ...): a stable xxh64 hash of the columns (see `crypto::row_hash`).
+    RowHash(Reg<Int>, Vec<Reg<Str<'a>>>),
     // dst = op(args...), a DataFrame function (see runtime::df) with a string or integer result.
     DfStr(DfOp, Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
     DfInt(DfOp, Reg<Int>, Vec<Reg<Str<'a>>>),
@@ -1546,7 +1548,7 @@ impl<'a> Instr<'a> {
                     a.accum(&mut f);
                 }
             }
-            DfInt(_, dst, args) => {
+            DfInt(_, dst, args) | RowHash(dst, args) => {
                 dst.accum(&mut f);
                 for a in args {
                     a.accum(&mut f);

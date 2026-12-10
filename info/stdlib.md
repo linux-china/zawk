@@ -1345,6 +1345,23 @@ Algorithms:
 
 Algorithm names are case-insensitive (`SHA256`, `sha-256`). Unsupported algorithms print a warning and return an empty string.
 
+### row_hash
+
+`row_hash(c1, c2, ...)`: a stable 64-bit hash (xxh64, seed 0) of one or more columns, for deduplication and CDC
+comparison, instead of `hash("xxh64", $1 SUBSEP $2 ...)`. The result is a number (a signed 64-bit integer, so it
+may be negative), the same on every run and machine.
+
+- Columns are strings or numbers, hashed as their text: `row_hash(1)`, `row_hash("1")` and `row_hash($1)` with
+  `$1` being `1` are equal. Empty values are allowed. Arrays are not.
+- Column boundaries count: each column is hashed with its length, so `row_hash("ab", "c")` differs from
+  `row_hash("a", "bc")`, and `row_hash("", "x")` from `row_hash("x", "")`, even if columns contain `SUBSEP`.
+- Order counts: `row_hash($1, $2)` differs from `row_hash($2, $1)`.
+
+```awk
+!seen[row_hash($1, $2, $3)]++                     # drop duplicate rows by 3 columns
+{ print $1, row_hash($2, $3, $4) }                # id and a fingerprint, to compare snapshots
+```
+
 ### crypto
 
 - hmac: `hmac("HmacSHA256","your-secret-key", $1)`, `hmac("HmacSHA384", ...)` or `hmac("HmacSHA512", ...)`. Algorithm names are case-insensitive and the `Hmac` prefix is optional (`sha256`). Unsupported algorithms print a warning and return an empty string.

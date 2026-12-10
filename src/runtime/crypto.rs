@@ -21,6 +21,24 @@ type Aes256CbcEnc = cbc::Encryptor<aes::Aes256Enc>;
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128Dec>;
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256Dec>;
 
+/// `row_hash(c1, c2, ...)`: a stable xxh64 hash (seed 0) of the columns, for deduplication and
+/// change detection. Each column is hashed as its text (numbers as they print), preceded by its
+/// length in bytes (8 bytes, little endian), so the boundaries between columns count: `("ab", "c")`
+/// and `("a", "bc")` differ, and so do `("", "x")` and `("x", "")`. The 64 bits of the hash are
+/// returned as a signed integer, so it may be negative.
+pub fn row_hash(cols: &[&Str]) -> crate::runtime::Int {
+    let mut hasher = xxhash_rust::xxh64::Xxh64::new(0);
+    for col in cols {
+        col.with_bytes(|bs| row_hash_update(&mut hasher, bs));
+    }
+    hasher.digest() as crate::runtime::Int
+}
+
+fn row_hash_update(hasher: &mut xxhash_rust::xxh64::Xxh64, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
 /// Message Digest with md5, sha256, sha384, sha512, blake3, crc32, adler32, murmur3, xxh32, xxh64 and bcrypt.
 /// Algorithm names are case-insensitive (`sha256`, `SHA-256`).
 /// Returns an empty string (with a warning) for an unsupported algorithm.
@@ -799,6 +817,30 @@ fn check_ciphertext_shape(gcm: bool, data: &[u8]) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn row_hash_is_stable_and_keeps_boundaries() {
+        use super::row_hash;
+        use crate::runtime::Str;
+        let h = |cols: &[&str]| {
+            let strs: Vec<Str> = cols.iter().map(|c| Str::from(c.to_string())).collect();
+            let refs: Vec<&Str> = strs.iter().collect();
+            row_hash(&refs)
+        };
+        // the length-prefixed encoding, hashed with xxh64 seed 0
+        let mut bytes = Vec::new();
+        for c in ["a", "bc"] {
+            bytes.extend_from_slice(&(c.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(c.as_bytes());
+        }
+        assert_eq!(h(&["a", "bc"]), xxhash_rust::xxh64::xxh64(&bytes, 0) as i64);
+        assert_eq!(h(&["a", "bc"]), h(&["a", "bc"]));
+        assert_ne!(h(&["a", "bc"]), h(&["ab", "c"]));
+        assert_ne!(h(&["", "x"]), h(&["x", ""]));
+        assert_ne!(h(&["x"]), h(&["x", ""]));
+        assert_ne!(h(&["a\x1cb"]), h(&["a", "b"]));
+        assert_ne!(h(&["a", "b"]), h(&["b", "a"]));
+    }
+
     use super::*;
     use crate::runtime::encoding::encode;
     use jsonwebtoken::jwk::JwkSet;

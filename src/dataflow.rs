@@ -745,6 +745,11 @@ pub(crate) mod boilerplate {
                     f(dst.into(), Some(x.into()));
                 }
             }
+            RowHash(dst, args) => {
+                for x in args {
+                    f(dst.into(), Some(x.into()));
+                }
+            }
             Bucket(dst, x, edges) => {
                 f(dst.into(), Some(x.into()));
                 for e in edges {

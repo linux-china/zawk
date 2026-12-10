@@ -522,6 +522,9 @@ pub(crate) trait CodeGenerator: Backend {
     /// `math_util::bucket`).
     fn bucket_n(&mut self, dst: &IntReg, x: &FloatReg, edges: &[FloatReg]) -> Result<()>;
 
+    /// Stores in `dst` the stable hash of the columns `args` (see `crypto::row_hash`).
+    fn row_hash_n(&mut self, dst: &IntReg, args: &[StrReg]) -> Result<()>;
+
     /// Stores in `dst` (a string or an integer register) the result of the DataFrame function
     /// `op` (see `runtime::df::DfOp::code`) called with `args`.
     fn df_n(&mut self, op: i64, dst: Ref, args: &[StrReg]) -> Result<()>;
@@ -2066,6 +2069,7 @@ pub(crate) trait CodeGenerator: Backend {
             Min(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ false),
             Max(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ true),
             Bucket(dst, x, edges) => self.bucket_n(dst, x, &edges[..]),
+            RowHash(dst, args) => self.row_hash_n(dst, &args[..]),
             DfStr(op, dst, args) => self.df_n(op.code(), dst.reflect(), &args[..]),
             DfInt(op, dst, args) => self.df_n(op.code(), dst.reflect(), &args[..]),
             DfColumns(dst, d, arr) => {

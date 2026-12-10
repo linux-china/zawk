@@ -3683,6 +3683,12 @@ impl<'a, 'b> View<'a, 'b> {
                     })
                 }
             }
+            RowHash => {
+                if res_reg != UNUSED {
+                    let args = conv_regs.iter().map(|r| (*r).into()).collect();
+                    self.pushl(LL::RowHash(res_reg.into(), args))
+                }
+            }
             Bucket => {
                 if res_reg != UNUSED {
                     let edges = conv_regs[1..].iter().map(|r| (*r).into()).collect();

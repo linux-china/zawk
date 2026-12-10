@@ -1497,6 +1497,13 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         r#"hash("md5", "hello")"#,
     ),
     d(
+        "row_hash",
+        CRYPTO,
+        "row_hash(c1: str, rest: str...) -> int",
+        "Stable xxh64 hash of 1 or more columns (as text, column boundaries kept), for dedup and CDC.",
+        "row_hash($1, $2, $3)",
+    ),
+    d(
         "hmac",
         CRYPTO,
         "hmac(algorithm: str, key: str, s: str) -> str",

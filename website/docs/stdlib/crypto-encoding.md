@@ -16,6 +16,18 @@ Digest algorithms: `md5`, `sha256`, `sha384`, `sha512`, `bcrypt`, `murmur3`, `xx
 `crc32`, `adler32`. `bcrypt` is salted (different output on each call) and only uses the first 72 bytes of
 input; longer input is truncated. HMAC: `HmacSHA256`, `HmacSHA384`, `HmacSHA512`. Names are case-insensitive.
 
+## Row hash
+
+```awk
+!seen[row_hash($1, $2, $3)]++        # dedup by several columns
+{ print $1, row_hash($2, $3, $4) }   # a fingerprint per row, for CDC comparison
+```
+
+`row_hash(c1, c2, ...)` returns a stable xxh64 hash (seed 0) of one or more columns as a number (a signed 64-bit
+integer, possibly negative). Columns are strings or numbers, hashed as text (so `1` and `"1"` are equal), and
+empty values are allowed. Each column is hashed with its length, so `row_hash("ab", "c")` and `row_hash("a", "bc")`
+differ, even when columns contain `SUBSEP`.
+
 ## Encryption
 
 ```awk

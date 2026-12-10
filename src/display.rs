@@ -314,6 +314,7 @@ impl Display for Function {
             Min => write!(f, "min"),
             Max => write!(f, "max"),
             Bucket => write!(f, "bucket"),
+            RowHash => write!(f, "row_hash"),
             ArrayMax => write!(f, "_max"),
             ArrayMin => write!(f, "_min"),
             ArraySum => write!(f, "_sum"),
