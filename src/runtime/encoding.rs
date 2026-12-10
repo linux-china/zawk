@@ -69,10 +69,170 @@ fn encode_failed(format: &str, err: impl std::fmt::Display) -> String {
     String::new()
 }
 
-/// Decode `text` from `format` into raw bytes, which need not be valid UTF-8. Returns no bytes
-/// (with a warning) if the format is unknown or `text` is malformed.
-pub fn decode(format: &str, text: &str) -> Vec<u8> {
-    match try_decode(format, text) {
+/// The character set named by `label` (a WHATWG label, case-insensitive: `gbk`, `gb18030`,
+/// `big5`, `shift_jis`, `euc-kr`, `latin1`, `utf-16le`, `utf-16be`, ...), if it is one.
+pub fn charset(label: &str) -> Option<&'static encoding_rs::Encoding> {
+    encoding_rs::Encoding::for_label(label.trim().as_bytes())
+}
+
+/// `encode` for the runtime: a character set name (see [`charset`]) encodes the UTF-8 text
+/// `text` into that charset's bytes (characters it cannot hold become `&#NNNN;`), any other
+/// format is one of [`encode`]'s.
+pub fn encode_bytes(format: &str, text: &[u8]) -> Vec<u8> {
+    if let Some(enc) = charset(format).filter(|_| !is_byte_format(format)) {
+        // encoding_rs only encodes into charsets the Web writes in: UTF-16 output is done here.
+        let text = String::from_utf8_lossy(text);
+        return match enc.name() {
+            "UTF-16LE" => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            "UTF-16BE" => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            _ => enc.encode(&text).0.into_owned(),
+        };
+    }
+    encode(format, text).into_bytes()
+}
+
+/// The character set of the input (`--encoding`), when it is not UTF-8.
+static INPUT_ENCODING: std::sync::OnceLock<&'static encoding_rs::Encoding> =
+    std::sync::OnceLock::new();
+
+/// Set the character set of the input files, standard input and `getline < file` from
+/// `--encoding`. Errors on a name that is no character set; UTF-8 leaves the input as is.
+pub fn set_input_encoding(label: &str) -> Result<(), String> {
+    let enc = charset(label).ok_or_else(|| {
+        format!(
+            "unsupported encoding {:?} (expected a character set such as utf-8, gbk, gb18030, \
+             big5, shift_jis, euc-kr, latin1, utf-16le or utf-16be)",
+            label
+        )
+    })?;
+    if enc != encoding_rs::UTF_8 {
+        let _ = INPUT_ENCODING.set(enc);
+    }
+    Ok(())
+}
+
+/// Whether the input is transcoded to UTF-8 (`--encoding` names another character set).
+pub fn input_transcoded() -> bool {
+    INPUT_ENCODING.get().is_some()
+}
+
+/// `input`, transcoded to UTF-8 from the character set of `--encoding` if it is set.
+pub fn wrap_input<'a>(input: impl Read + Send + 'a) -> Box<dyn Read + Send + 'a> {
+    match INPUT_ENCODING.get() {
+        Some(enc) => Box::new(DecodeReader::new(input, enc)),
+        None => Box::new(input),
+    }
+}
+
+/// A reader of the UTF-8 text of `inner`, bytes in a character set: a leading BOM is dropped,
+/// malformed sequences become U+FFFD.
+pub struct DecodeReader<R> {
+    inner: R,
+    decoder: encoding_rs::Decoder,
+    input: Box<[u8]>,
+    in_start: usize,
+    in_end: usize,
+    eof: bool,
+    output: Vec<u8>,
+    out_pos: usize,
+    done: bool,
+}
+
+impl<R: Read> DecodeReader<R> {
+    pub fn new(inner: R, encoding: &'static encoding_rs::Encoding) -> Self {
+        DecodeReader {
+            inner,
+            decoder: encoding.new_decoder_with_bom_removal(),
+            input: vec![0; 64 << 10].into_boxed_slice(),
+            in_start: 0,
+            in_end: 0,
+            eof: false,
+            output: Vec::new(),
+            out_pos: 0,
+            done: false,
+        }
+    }
+}
+
+impl<R: Read> Read for DecodeReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.out_pos < self.output.len() {
+                let n = buf.len().min(self.output.len() - self.out_pos);
+                buf[..n].copy_from_slice(&self.output[self.out_pos..self.out_pos + n]);
+                self.out_pos += n;
+                return Ok(n);
+            }
+            if self.done || buf.is_empty() {
+                return Ok(0);
+            }
+            if self.in_start == self.in_end && !self.eof {
+                let n = loop {
+                    match self.inner.read(&mut self.input) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        res => break res?,
+                    }
+                };
+                self.in_start = 0;
+                self.in_end = n;
+                self.eof = n == 0;
+            }
+            let src = &self.input[self.in_start..self.in_end];
+            let cap = self
+                .decoder
+                .max_utf8_buffer_length(src.len())
+                .unwrap_or(src.len() * 3 + 16)
+                .max(16);
+            self.output.clear();
+            self.output.resize(cap, 0);
+            self.out_pos = 0;
+            let (res, read, written, _) =
+                self.decoder.decode_to_utf8(src, &mut self.output, self.eof);
+            self.in_start += read;
+            self.output.truncate(written);
+            if self.eof && res == encoding_rs::CoderResult::InputEmpty {
+                self.done = true;
+            }
+        }
+    }
+}
+
+/// The formats of `encode`/`decode` that are not character sets.
+fn is_byte_format(format: &str) -> bool {
+    matches!(
+        format,
+        "base32"
+            | "base32hex"
+            | "base58"
+            | "base62"
+            | "base64"
+            | "base85"
+            | "base64url"
+            | "zlib2base64url"
+            | "url"
+            | "hex"
+            | "hex-base64"
+            | "hex-base64url"
+            | "base64-hex"
+            | "base64url-hex"
+    )
+}
+
+/// Decode `text` from `format` into raw bytes, which need not be valid UTF-8. A character set
+/// name (see [`charset`]) decodes `text`, bytes in that charset, to UTF-8 (a leading BOM is
+/// dropped, malformed sequences become U+FFFD). Returns no bytes (with a warning) if the format
+/// is unknown or `text` is malformed.
+pub fn decode(format: &str, text: impl AsRef<[u8]>) -> Vec<u8> {
+    let text = text.as_ref();
+    if let Some(enc) = charset(format).filter(|_| !is_byte_format(format)) {
+        return enc
+            .decode_with_bom_removal(text)
+            .0
+            .into_owned()
+            .into_bytes();
+    }
+    let text = String::from_utf8_lossy(text);
+    match try_decode(format, &text) {
         Ok(text) => text,
         Err(msg) => {
             stdlib_warning("decode", msg);
@@ -102,7 +262,14 @@ fn try_decode(format: &str, text: &str) -> Result<Vec<u8>, String> {
             }),
         "url" => Ok(url_decode_binary(text.as_bytes()).into_owned()),
         "hex" => hex::decode(text).map_err(|e| e.to_string()),
-        _ => return Err(format!("unsupported format {:?}", format)),
+        _ => {
+            return Err(format!(
+                "unsupported format {:?} (expected base32, base58, base62, base64, base64url, \
+                 base85, hex, url, zlib2base64url or a character set such as gbk, gb18030, \
+                 latin1, utf-16le)",
+                format
+            ));
+        }
     };
     bytes.map_err(|e| format!("{}: {}", format, e))
 }
@@ -254,6 +421,56 @@ fn base62_decode(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_charsets() {
+        // GBK / GB18030 bytes of "中文"
+        let gbk = b"\xd6\xd0\xce\xc4";
+        assert_eq!(decode("gbk", gbk), "中文".as_bytes());
+        assert_eq!(decode("GB18030", gbk), "中文".as_bytes());
+        assert_eq!(encode_bytes("gbk", "中文".as_bytes()), gbk);
+        assert_eq!(decode("latin1", b"caf\xe9"), "café".as_bytes());
+        assert_eq!(encode_bytes("latin1", "café".as_bytes()), b"caf\xe9");
+        // UTF-16, with and without a BOM
+        assert_eq!(encode_bytes("utf-16le", "hé".as_bytes()), b"h\0\xe9\0");
+        assert_eq!(encode_bytes("utf-16be", "h".as_bytes()), b"\0h");
+        assert_eq!(decode("utf-16le", b"\xff\xfeh\0\xe9\0"), "hé".as_bytes());
+        assert_eq!(decode("utf-16le", b"h\0"), b"h");
+        // malformed input is replaced, not dropped
+        assert_eq!(decode("utf-8", b"a\xff"), "a\u{FFFD}".as_bytes());
+        // byte formats win over charset labels, unknown formats still fail
+        assert_eq!(decode("hex", "6869"), b"hi");
+        assert!(decode("no-such-charset", "x").is_empty());
+    }
+
+    #[test]
+    fn test_decode_reader() {
+        // "中文\n" in GBK, read one byte at a time so characters straddle reads
+        struct OneByte<'a>(&'a [u8]);
+        impl Read for OneByte<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() || buf.is_empty() {
+                    return Ok(0);
+                }
+                buf[0] = self.0[0];
+                self.0 = &self.0[1..];
+                Ok(1)
+            }
+        }
+        let mut out = String::new();
+        let gbk = b"\xd6\xd0\xce\xc4\na,\xb1\xb1\n";
+        DecodeReader::new(OneByte(gbk), encoding_rs::GBK)
+            .read_to_string(&mut out)
+            .unwrap();
+        assert_eq!(out, "中文\na,北\n");
+        // UTF-16LE with a BOM, and a truncated last code unit
+        let mut out = String::new();
+        let utf16 = b"\xff\xfea\0,\0b\0\n\0c";
+        DecodeReader::new(&utf16[..], encoding_rs::UTF_16LE)
+            .read_to_string(&mut out)
+            .unwrap();
+        assert_eq!(out, "a,b\n\u{FFFD}");
+    }
 
     #[test]
     fn test_base62_roundtrip() {

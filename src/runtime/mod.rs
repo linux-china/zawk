@@ -1565,7 +1565,7 @@ impl InputFile {
             File::open(path).and_then(|f| decompress::maybe_decompress(path, f))
         };
         match opened {
-            Ok(r) => InputFile::Open(r),
+            Ok(r) => InputFile::Open(encoding::wrap_input(r)),
             Err(e) => {
                 set_errno_io(&e);
                 InputFile::Failed(e.kind(), e.raw_os_error())

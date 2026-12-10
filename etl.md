@@ -25,7 +25,7 @@ zawk 作为 ETL 工具，**E（抽取）很强，T（转换）够用，L（加�
 
 1. **输出端补齐**：`print > "s3://..."` / `--out-file s3://...` / `--out-file x.gz` 压缩输出，和 `df_write` 写数据库表（批量 INSERT / COPY / UPSERT）。
 2. **CSV 方言**：`-i csv` 不能配 `-F`，分号/竖线分隔的带引号 CSV 无法正确解析。
-3. **字符集**：输入没有 `--encoding`（GBK/GB18030/Latin-1/UTF-16），`decode` 也不支持。
+3. ~~**字符集**：输入没有 `--encoding`（GBK/GB18030/Latin-1/UTF-16），`decode` 也不支持。~~ ✅ 已实现（见 3.1-2）
 4. **坏数据处理**：`--reject-file`（坏行落地）、Schema 校验、`--limit N` 采样运行。
 5. **`zawk llm` 闭环**：精简函数参考（按需注入）、`inspect -o json`、`zawk llm --run/--check` 或 MCP Server。
 
@@ -173,8 +173,19 @@ zawk: fatal: invalid S3 URL `s3://mj-artifacts/': expected s3://bucket/key
    ```
    欧洲 Excel 导出的分号 CSV、竖线分隔的带引号文件都无法用 `-i csv` 读。建议 `-i csv` 允许 `-F` 指定单字符分隔符，
    并增加 `--quote`、`--escape`、`--comment`（跳过 `#` 行）、`--skip-rows N`（跳过表头前的说明行）。
-2. **字符集** [实测]：GBK 字节原样透传，`decode("gbk", ...)` 报 `unsupported format`。`encoding_rs` 已经是依赖，
-   加 `--encoding gbk|gb18030|latin1|utf-16le` 成本很低，对中文场景（政务/银行导出文件）价值很大。BOM 已正确处理 ✅。
+2. **字符集** ✅ 已实现：~~GBK 字节原样透传，`decode("gbk", ...)` 报 `unsupported format`。~~
+   - `--encoding CHARSET`：基于 `encoding_rs` 把输入转成 UTF-8 后再切分记录，覆盖本地文件（含 `.gz` 等压缩）、HTTP/S3、
+     标准输入和 `getline < file`；适用于文本、CSV/TSV、JSON/JSONL、grok 输入，`-p`/`-pr` 并行同样生效（转码时不走 pread）。
+     名称按 WHATWG 标签、大小写不敏感：`gbk`、`gb18030`、`big5`、`shift_jis`、`euc-kr`、`latin1`（即 Windows-1252）、
+     `utf-16le`、`utf-16be` 等；BOM 自动去除，非法序列替换为 U+FFFD，未知名称直接报错退出。数据库输入本身是 UTF-8，不转码。
+   - `decode("gbk", s)` 把字符集字节转为 UTF-8 文本，`encode("gbk", s)` 把 UTF-8 文本转为该字符集字节（无法表示的字符变为 `&#NNNN;`）。
+   ```text
+   $ zawk --encoding gbk -i csv -H '{print $FI["姓名"], $2}' gbk.csv
+   张三 北京
+   $ zawk 'BEGIN{s=encode("gbk","中文"); print encode("hex", s), decode("gbk", s)}'
+   d6d0cec4 中文
+   ```
+   未覆盖：`df_read` 的 `encoding=` 选项、输出端 `--out-encoding`（目前可用 `encode()` 手动转码）。BOM 已正确处理 ✅。
 3. **多文件 schema 漂移**：多个 CSV 表头不同时，`FI` 是否按文件重建、列缺失如何处理，文档没说清；建议 `--union-by-name`。
 4. **采样运行**：没有 `--limit N` / `--head N`（只处理前 N 条输入记录），调试大文件或让 Agent 试跑时很需要。
 
@@ -255,7 +266,7 @@ zawk: fatal: invalid S3 URL `s3://mj-artifacts/': expected s3://bucket/key
 ### P0（短期，补齐明显短板，改动小）
 
 - [ ] `-i csv`/`-i tsv` 允许 `-F` 单字符分隔；增加 `--skip-rows`、`--comment`。
-- [ ] `--encoding`（基于已有的 `encoding_rs`），`decode` 支持字符集。
+- [x] `--encoding`（基于已有的 `encoding_rs`），`decode`/`encode` 支持字符集。
 - [ ] `--out-file` 与 `print >` 支持 `.gz/.zst` 压缩和 `s3://`（与 `df_write` 统一实现）。
 - [ ] `--limit N`（只读前 N 条输入记录）。
 - [ ] `zawk inspect -o json`。

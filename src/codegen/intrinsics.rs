@@ -1529,8 +1529,8 @@ pub(crate) unsafe extern "C" fn encode(format: *mut U128, text: *mut U128) -> U1
     guard_panic(stringify!(encode), || {
         let format = &*(format as *mut Str);
         let text = &*(text as *mut Str);
-        let date_time_text = text.with_bytes(|bs| encoding::encode(&format.as_str(), bs));
-        let res = Str::from(date_time_text);
+        let bytes = text.with_bytes(|bs| encoding::encode_bytes(&format.as_str(), bs));
+        let res = Str::from_bytes(&bytes);
         mem::transmute::<Str, U128>(res)
     })
 }
@@ -1539,7 +1539,7 @@ pub(crate) unsafe extern "C" fn decode(format: *mut U128, text: *mut U128) -> U1
     guard_panic(stringify!(decode), || {
         let format = &*(format as *mut Str);
         let text = &*(text as *mut Str);
-        let date_time_text = encoding::decode(&format.as_str(), &text.as_str());
+        let date_time_text = text.with_bytes(|bs| encoding::decode(&format.as_str(), bs));
         let res = Str::from_bytes(&date_time_text);
         mem::transmute::<Str, U128>(res)
     })

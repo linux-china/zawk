@@ -538,3 +538,42 @@ fn non_utf8_environ_is_passed_to_commands() {
         assert_eq!(out.stdout, b"caf\xe9x\n", "{}", backend);
     }
 }
+
+/// `--encoding` transcodes the input (files and standard input, CSV or text, read by one thread
+/// or in parallel) to UTF-8; `decode`/`encode` convert between UTF-8 and a character set.
+#[test]
+fn input_encoding() {
+    // "姓名,城市\n张三,北京\n" in GBK
+    let gbk: &[u8] = b"\xd0\xd5\xc3\xfb,\xb3\xc7\xca\xd0\n\xd5\xc5\xc8\xfd,\xb1\xb1\xbe\xa9\n";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("gbk.csv");
+    std::fs::write(&file, gbk).unwrap();
+    let file = file.to_str().unwrap();
+    for backend in BACKEND_ARGS {
+        let run = |args: &[&str], stdin: &[u8]| {
+            let out = Command::cargo_bin("zawk")
+                .unwrap()
+                .arg(backend)
+                .args(args)
+                .write_stdin(stdin.to_vec())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}: {:?}", backend, out);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let prog = r#"{ print $FI["城市"], length($1) }"#;
+        assert_eq!(run(&["--encoding", "gbk", "-i", "csv", "-H", prog, file], b""), "北京 2\n");
+        assert_eq!(run(&["--encoding", "GB18030", "-i", "csv", "-H", prog], gbk), "北京 2\n");
+        let prog = "NR == 2 { print $2 }";
+        assert_eq!(run(&["--encoding", "gbk", "-pr", "-F,", prog, file], b""), "北京\n");
+        // UTF-16LE with a BOM
+        let utf16: Vec<u8> = "\u{feff}a,é\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(run(&["--encoding", "utf-16le", "-F,", "{ print $2 }"], &utf16), "é\n");
+        // without `--encoding` the bytes are kept, and `decode` transcodes them
+        assert_eq!(run(&["NR == 2 { print decode(\"gbk\", $0) }", file], b""), "张三,北京\n");
+        let prog = r#"BEGIN { s = encode("gbk", "中文"); print encode("hex", s), decode("gbk", s) }"#;
+        assert_eq!(run(&[prog], b""), "d6d0cec4 中文\n");
+    }
+    let out = Command::cargo_bin("zawk").unwrap().args(["--encoding", "nope", "BEGIN {}"]).output().unwrap();
+    assert!(!out.status.success());
+}

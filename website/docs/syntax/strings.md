@@ -96,3 +96,15 @@ $ zawk 'BEGIN { print length("你好Hello"), substr("你好Hello", 1, 2), strlen
 ```
 
 Input that is not valid UTF-8 (GBK, Latin-1, binary) is kept byte for byte; use `--utf8` to validate input.
+
+`--encoding CHARSET` transcodes the input from another character set to UTF-8 before it is split into records:
+files (also compressed, HTTP and S3 ones), standard input and `getline < file`, for every input format that is text
+(text, CSV/TSV, JSON/JSONL, grok). The names are the [WHATWG labels](https://encoding.spec.whatwg.org/#names-and-labels),
+case-insensitive: `gbk`, `gb18030`, `big5`, `shift_jis`, `euc-jp`, `euc-kr`, `latin1` (Windows-1252), `utf-16le`,
+`utf-16be`, ... A leading BOM is dropped, and malformed sequences become U+FFFD. Output is UTF-8; use
+`encode("gbk", s)` to write another character set.
+
+```shell
+zawk --encoding gbk -i csv -H '{ print $FI["姓名"], $FI["金额"] }' 银行流水.csv
+zawk --encoding utf-16le -F'\t' '{ print $1 }' export.txt
+```

@@ -1495,14 +1495,14 @@ impl<'a, LR: LineReader> Interp<'a, LR> {
                     Encode(dst, format, text) => {
                         let format = index(&self.strs, format);
                         let text = index(&self.strs, text);
-                        let dt_text =
-                            text.with_bytes(|bs| runtime::encoding::encode(&format.as_str(), bs));
-                        *index_mut(&mut self.strs, dst) = dt_text.into();
+                        let dt_text = text
+                            .with_bytes(|bs| runtime::encoding::encode_bytes(&format.as_str(), bs));
+                        *index_mut(&mut self.strs, dst) = Str::from_bytes(&dt_text);
                     }
                     Decode(dst, format, text) => {
                         let format = index(&self.strs, format);
                         let text = index(&self.strs, text);
-                        let dt_text = runtime::encoding::decode(&format.as_str(), &text.as_str());
+                        let dt_text = text.with_bytes(|bs| runtime::encoding::decode(&format.as_str(), bs));
                         *index_mut(&mut self.strs, dst) = Str::from_bytes(&dt_text);
                     }
                     Digest(dst, algorithm, text) => {
