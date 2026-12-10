@@ -63,9 +63,11 @@ zawk '{ c = try dejwt(ENVIRON["JWT_SECRET"], $1) else NONE; print length(c) ? c[
 | `url` | percent-encoding |
 | `zlib2base64url` | zlib then base64url, for [PlantUML](https://plantuml.com/) and [Kroki](https://kroki.io/) |
 | `hex-base64`, `hex-base64url`, `base64-hex`, `base64url-hex` | conversions |
+| `gbk`, `gb18030`, `big5`, `shift_jis`, `euc-kr`, `latin1`, `utf-16le`, `utf-16be`, ... | character sets ([WHATWG labels](https://encoding.spec.whatwg.org/#names-and-labels)): `decode` turns bytes in that charset into UTF-8 text (a BOM is dropped, malformed sequences become U+FFFD), `encode` turns UTF-8 text into its bytes (a character it cannot hold becomes `&#NNNN;`) |
 
 ```shell
 zawk '{ print encode("base64", $0) }' data.txt
+zawk '{ print decode("gbk", $0) }' gbk.txt          # or: zawk --encoding gbk '{ print }' gbk.txt
 zawk 'BEGIN { print "https://kroki.io/plantuml/svg/" encode("zlib2base64url", read_all("diagram.puml")) }'
 ```
 

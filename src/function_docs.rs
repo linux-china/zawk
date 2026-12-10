@@ -1439,14 +1439,14 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "encode",
         ENCODING,
         "encode(format: str, s: str) -> str",
-        "Encode: hex, base32, base58, base62, base64, base64url, zlib2base64url, url, hex-base64, base64-hex, ...",
+        "Encode: hex, base32, base58, base62, base64, base64url, zlib2base64url, url, hex-base64, base64-hex, ...; a charset (gbk, gb18030, latin1, utf-16le, ...) encodes UTF-8 text to its bytes.",
         r#"encode("base64", "hi")"#,
     ),
     d(
         "decode",
         ENCODING,
         "decode(format: str, s: str) -> str",
-        "Decode, same formats as encode.",
+        "Decode, same formats as encode; a charset (gbk, gb18030, latin1, utf-16le, ...) decodes its bytes to UTF-8.",
         r#"decode("base64", "aGk=")"#,
     ),
     // Crypto

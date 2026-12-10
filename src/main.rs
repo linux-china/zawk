@@ -262,7 +262,10 @@ fn open_file_read(f: &str) -> impl io::BufRead + use<> {
     }
 
     let filename = String::from(f);
-    BufReader::new(LazyReader::Uninit(move || {
+    // Text in another character set (`--encoding`) is transcoded to UTF-8; database rows are
+    // UTF-8 already.
+    let transcode = !database::is_db_url(f);
+    let open = move || -> io::Result<Source> {
         match filename.as_str() {
             // As in gawk, an empty operand is skipped, and `-` is standard input.
             "" => Ok(Source::Empty),
@@ -290,18 +293,28 @@ fn open_file_read(f: &str) -> impl io::BufRead + use<> {
                 runtime::decompress::maybe_decompress(name, file).map(Source::File)
             }
         }
+    };
+    BufReader::new(LazyReader::Uninit(move || {
+        open().map(|source| match source {
+            Source::Empty => Box::new(source) as Box<dyn io::Read + Send>,
+            source if transcode => runtime::encoding::wrap_input(source),
+            source => Box::new(source),
+        })
     }))
 }
 
 /// With `-pr`, the input files when the workers can read them in ranges themselves (see
 /// `splitter::pread`): all of them local regular files, not compressed. Otherwise, or with
-/// `--utf8` (checked by the reading thread), `None`: the files are read by one thread.
+/// `--utf8` (checked by the reading thread) or `--encoding` (transcoded by it), `None`: the files are read by one thread.
 fn pread_inputs(
     files: &[String],
     exec_strategy: ExecutionStrategy,
     check_utf8: bool,
 ) -> Option<Vec<runtime::splitter::pread::PreadFile>> {
-    if !matches!(exec_strategy, ExecutionStrategy::ShardPerRecord(_)) || check_utf8 {
+    if !matches!(exec_strategy, ExecutionStrategy::ShardPerRecord(_))
+        || check_utf8
+        || runtime::encoding::input_transcoded()
+    {
         return None;
     }
     let local = |f: &str| {
@@ -1720,6 +1733,11 @@ fn real_main() {
             .long("utf8")
             .num_args(0)
             .help("Validate all input as UTF-8, returning an error if it is invalid"))
+        .arg(Arg::new("encoding")
+            .long("encoding")
+            .num_args(1)
+            .value_name("CHARSET")
+            .help("Character set of the input, transcoded to UTF-8: gbk, gb18030, big5, shift_jis, latin1, utf-16le, ..."))
         .arg(Arg::new("dump-cfg")
             .long("dump-cfg")
             .num_args(0)
@@ -2425,6 +2443,11 @@ fn real_main() {
         runtime::set_last_input_file(last, input_files.len());
     }
     let check_utf8 = matches.get_flag("utf8");
+    if let Some(charset) = matches.get_one::<String>("encoding")
+        && let Err(e) = runtime::encoding::set_input_encoding(charset)
+    {
+        fatal!("{}", e);
+    }
     let signal = CancelSignal::default();
 
     // This horrid macro is here because all the different ways of reading input are different
@@ -2614,7 +2637,7 @@ fn real_main() {
                 $body
             } else if let Some(schema) = grok_schema.clone() {
                 let sources: Vec<(Box<dyn io::Read + Send>, String)> = if input_files.is_empty() {
-                    vec![(Box::new(io::stdin()), String::from("-"))]
+                    vec![(runtime::encoding::wrap_input(io::stdin()), String::from("-"))]
                 } else {
                     input_files
                         .iter()
@@ -2638,7 +2661,7 @@ fn real_main() {
             } else if jsonl {
                 let fi_names = awk_util::fi_constant_keys(&program_code);
                 if input_files.len() == 0 {
-                    let _reader: Box<dyn io::Read + Send> = Box::new(io::stdin());
+                    let _reader: Box<dyn io::Read + Send> = runtime::encoding::wrap_input(io::stdin());
                     let $inp = JsonlReader::new(
                         once((_reader, String::from("-"))),
                         fi_names,
@@ -2665,7 +2688,7 @@ fn real_main() {
                     $body
                 }
             } else if input_files.len() == 0 {
-                let _reader: Box<dyn io::Read + Send> = Box::new(io::stdin());
+                let _reader: Box<dyn io::Read + Send> = runtime::encoding::wrap_input(io::stdin());
                 match (ifmt, $analysis) {
                     (Some(ifmt), _) => {
                         let $inp = CSVReader::new(
@@ -2704,7 +2727,7 @@ fn real_main() {
                                 $body
                             } else {
                                 let $inp = ByteReader::new(
-                                    once((io::stdin(), String::from("-"))),
+                                    once((runtime::encoding::wrap_input(io::stdin()), String::from("-"))),
                                     field_sep[0],
                                     record_sep[0],
                                     chunk_size,
