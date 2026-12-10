@@ -66,6 +66,31 @@ const IO: &str = "I/O";
 const MISC: &str = "Misc";
 const DATAFRAME: &str = "DataFrame";
 
+/// The categories, in the order of the reference.
+pub(crate) const CATEGORIES: &[&str] = &[
+    TEXT, ESCAPE, PARSER, ID, ARRAY, MATH, DECIMAL, BITWISE, DATETIME, COLOR, FAKE, DECISION, JSON,
+    CSV, XML, HTML, ENCODING, CRYPTO, KV, NETWORK, DATABASE, OS, IO, MISC, DATAFRAME,
+];
+
+/// The name of a category on the command line: lowercase letters and digits only, e.g.
+/// `datetime` for "Date/Time" and `io` for "I/O".
+pub(crate) fn category_slug(category: &str) -> String {
+    category
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The category named `name` (a slug or the category itself, case-insensitive).
+pub(crate) fn category_by_name(name: &str) -> Option<&'static str> {
+    let slug = category_slug(name);
+    CATEGORIES
+        .iter()
+        .copied()
+        .find(|c| !slug.is_empty() && category_slug(c) == slug)
+}
+
 pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
     // Text
     d(
@@ -2134,13 +2159,18 @@ pub(crate) fn arg_range(name: &str) -> Option<(usize, usize)> {
     Some((required, params.len()))
 }
 
-/// The docs whose name contains `filter`, or whose category is `filter` (case-insensitive).
+/// The docs whose name contains `filter`, or whose category is `filter` (case-insensitive, also
+/// as a slug such as `datetime`).
 pub(crate) fn find(filter: Option<&str>) -> Vec<&'static FunctionDoc> {
     FUNCTION_DOCS
         .iter()
         .filter(|f| match filter {
             None => true,
-            Some(q) => f.name.contains(q) || f.category.eq_ignore_ascii_case(q),
+            Some(q) => {
+                f.name.contains(q)
+                    || f.category.eq_ignore_ascii_case(q)
+                    || category_by_name(q) == Some(f.category)
+            }
         })
         .collect()
 }
@@ -2291,6 +2321,23 @@ pub(crate) fn render_text(docs: &[&FunctionDoc]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn categories() {
+        // Every function is in a listed category, and every category has functions.
+        for f in FUNCTION_DOCS {
+            assert!(CATEGORIES.contains(&f.category), "{}: {}", f.name, f.category);
+        }
+        for c in CATEGORIES {
+            assert!(FUNCTION_DOCS.iter().any(|f| f.category == *c), "{}", c);
+        }
+        assert_eq!(category_by_name("datetime"), Some(DATETIME));
+        assert_eq!(category_by_name("Date/Time"), Some(DATETIME));
+        assert_eq!(category_by_name("IO"), Some(IO));
+        assert_eq!(category_by_name("dataframe"), Some(DATAFRAME));
+        assert_eq!(category_by_name("nope"), None);
+        assert_eq!(category_by_name("/"), None);
+    }
     use crate::builtins::FUNCTIONS;
     use hashbrown::HashSet;
 

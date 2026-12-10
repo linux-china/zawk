@@ -232,10 +232,15 @@ zawk: fatal: invalid S3 URL `s3://mj-artifacts/': expected s3://bucket/key
 
 ### 4.2 缺口
 
-1. **Prompt 太大** [实测]：3 行的 CSV，`zawk llm` 输出 **48 KB**（约 12k token），绝大部分是全量函数参考。
-   - 建议 `--functions auto|all|none|CATEGORY,...`：默认按问题关键字 + 数据类型挑选相关类别（有日期列带 Date/Time，问题提到 "group"
-     带 DataFrame/Array），其余只列函数名，让模型用 `zawk functions NAME` 自查。
-   - 提供 `--budget TOKENS` 控制样本行数和函数参考的取舍。
+1. ~~**Prompt 太大** [实测]：3 行的 CSV，`zawk llm` 输出 **48 KB**（约 12k token），绝大部分是全量函数参考。~~
+   - ✅ 已实现 `--functions all|none|CATEGORY,...`（默认 `all`）：只放入所选类别的函数参考，并在 prompt 中提示模型用
+     `zawk functions --search WORDS` / `zawk functions NAME|CATEGORY` 自查其余函数，同时列出未包含的类别名。
+     实测（3 行 CSV）：`all` 48.5 KB → `math,datetime` 11 KB → `none` 5.5 KB。未知类别报错（退出码 2）并列出可用类别。
+   - 类别名（大小写不敏感，也接受原名如 `Date/Time`，`zawk llm --help` 中列出；`zawk functions CATEGORY` 同样可用）：
+     `text`, `escape`, `parser`, `id`, `array`, `math`, `decimal`, `bitwise`, `datetime`, `color`, `fake`, `decision`,
+     `json`, `csv`, `xml`, `html`, `encoding`, `crypto`, `kv`, `network`, `database`, `os`, `io`, `misc`, `dataframe`。
+     例：`zawk llm --functions text,datetime,dataframe -i csv -H orders.csv 'monthly revenue by region'`。
+   - 待定：`auto`（按问题关键字 + 列类型自动挑选类别）、`--budget TOKENS` 控制样本行数和函数参考的取舍。
 2. **没有闭环**：生成程序、`lint`、试跑、看结果、修复，目前全靠外部 Agent 编排。建议：
    - `zawk llm --provider anthropic|openai|ollama --model ... --run`：内置调用模型 → 提取代码块 → `lint` → `--limit` 试跑 →
      把错误回传重试（最多 N 次）→ 输出最终程序和结果；

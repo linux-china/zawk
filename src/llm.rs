@@ -9,7 +9,8 @@
 //! * every input file: the first lines (the first rows of a Parquet or Avro file) and, when it has
 //!   more than 50 lines (rows), the last 10 lines (rows); and for CSV, TSV,
 //!   JSON, JSON Lines, Parquet and Avro the schema and the summary of `zawk inspect`;
-//! * the zawk language notes and the reference of the builtin functions;
+//! * the zawk language notes and the reference of the builtin functions: all of them, those of
+//!   the categories chosen with `--functions`, or none;
 //! * how to check the program with `zawk lint`, and how to answer;
 //! * the question, when one is given.
 
@@ -34,6 +35,89 @@ pub struct Options {
     pub files: Vec<String>,
     /// The question; `None` when not given, then the prompt has no Question section.
     pub question: Option<String>,
+    /// The categories of the function reference; `None` for all of them, empty for none.
+    pub functions: Option<Vec<&'static str>>,
+}
+
+/// Parses `--functions`: `all`, `none`, or a comma-separated list of categories
+/// (`zawk llm --help` lists them).
+pub fn parse_functions(arg: &str) -> Result<Option<Vec<&'static str>>, String> {
+    match arg.trim().to_ascii_lowercase().as_str() {
+        "all" => return Ok(None),
+        "none" => return Ok(Some(Vec::new())),
+        _ => {}
+    }
+    let mut categories: Vec<&'static str> = Vec::new();
+    for name in arg.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        match function_docs::category_by_name(name) {
+            Some(c) => {
+                if !categories.contains(&c) {
+                    categories.push(c);
+                }
+            }
+            None => {
+                return Err(format!(
+                    "unknown function category `{}` for --functions: use all, none or {}",
+                    name,
+                    category_names()
+                ));
+            }
+        }
+    }
+    if categories.is_empty() {
+        return Err("--functions is empty: use all, none or a list of categories".to_string());
+    }
+    Ok(Some(categories))
+}
+
+/// The category names accepted by `--functions`, comma-separated.
+pub fn category_names() -> String {
+    function_docs::CATEGORIES
+        .iter()
+        .map(|c| function_docs::category_slug(c))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The function reference of the prompt, with the categories as level-2 headings.
+fn functions_reference(categories: Option<&[&'static str]>) -> String {
+    let docs: Vec<_> = function_docs::find(None)
+        .into_iter()
+        .filter(|f| categories.is_none_or(|cs| cs.contains(&f.category)))
+        .collect();
+    let mut out = String::new();
+    if let Some(cs) = categories {
+        let lookup = "Look up other functions with `zawk functions --search WORDS` \
+            (fuzzy search), `zawk functions NAME` or `zawk functions CATEGORY`";
+        if cs.is_empty() {
+            out.push_str(&format!(
+                "The reference is left out of this prompt. {}; the categories are: {}.\n",
+                lookup,
+                category_names()
+            ));
+        } else {
+            let others: Vec<String> = function_docs::CATEGORIES
+                .iter()
+                .filter(|c| !cs.contains(c))
+                .map(|c| function_docs::category_slug(c))
+                .collect();
+            out.push_str(&format!(
+                "Only the categories {} are listed. {}; the other categories are: {}.\n\n",
+                cs.join(", "),
+                lookup,
+                others.join(", ")
+            ));
+        }
+    }
+    out.extend(
+        function_docs::render_text(&docs)
+            .lines()
+            .map(|l| match l.strip_prefix("# ") {
+                Some(category) => format!("## {}\n", category),
+                None => format!("{}\n", l),
+            }),
+    );
+    out
 }
 
 /// The longest sample line, in characters.
@@ -156,13 +240,7 @@ pub fn prompt(opts: &Options) -> io::Result<String> {
     }
 
     // The categories of the reference are headings under "Builtin functions".
-    let functions: String = function_docs::render_text(&function_docs::find(None))
-        .lines()
-        .map(|l| match l.strip_prefix("# ") {
-            Some(category) => format!("## {}\n", category),
-            None => format!("{}\n", l),
-        })
-        .collect();
+    let functions = functions_reference(opts.functions.as_deref());
     let run: String = run.iter().map(|l| format!("- {}\n", l)).collect();
     let (task, question) = match opts.question.as_deref() {
         Some(q) => (
@@ -506,6 +584,26 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn functions_option() {
+        assert_eq!(parse_functions("all").unwrap(), None);
+        assert_eq!(parse_functions("NONE").unwrap(), Some(vec![]));
+        assert_eq!(
+            parse_functions("math, datetime,math").unwrap(),
+            Some(vec!["Math", "Date/Time"])
+        );
+        assert!(parse_functions("math,nope").is_err());
+        assert!(parse_functions(",").is_err());
+        let all = functions_reference(None);
+        let math = functions_reference(Some(&["Math"]));
+        let none = functions_reference(Some(&[]));
+        assert!(all.contains("## Math\n") && all.contains("## Text\n"));
+        assert!(math.contains("## Math\n") && !math.contains("## Text\n"));
+        assert!(math.contains("zawk functions --search"));
+        assert!(!none.contains("## ") && none.contains("datetime"));
+        assert!(none.len() < math.len() && math.len() < all.len());
+    }
 
     #[test]
     fn quote() {
