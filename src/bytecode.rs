@@ -330,6 +330,8 @@ pub(crate) enum Instr<'a> {
     // min(a, b, ...) and max(a, b, ...): the smallest/largest of 2 or more items.
     Min(Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
     Max(Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
+    // bucket(x, e1, e2, ...): the 1-based index of the interval [e(i), e(i+1)) holding x, else 0.
+    Bucket(Reg<Int>, Reg<Float>, Vec<Reg<Float>>),
     // dst = op(args...), a DataFrame function (see runtime::df) with a string or integer result.
     DfStr(DfOp, Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
     DfInt(DfOp, Reg<Int>, Vec<Reg<Str<'a>>>),
@@ -1548,6 +1550,13 @@ impl<'a> Instr<'a> {
                 dst.accum(&mut f);
                 for a in args {
                     a.accum(&mut f);
+                }
+            }
+            Bucket(dst, x, edges) => {
+                dst.accum(&mut f);
+                x.accum(&mut f);
+                for e in edges {
+                    e.accum(&mut f);
                 }
             }
             DfColumns(dst, d, arr) => {

@@ -209,6 +209,7 @@ pub enum Function {
     Publish,
     Min,
     Max,
+    Bucket,
     Seq,
     ArrayMax,
     ArrayMin,
@@ -708,6 +709,7 @@ static_map!(
     ["to_csv", Function::ToCsv],
     ["min", Function::Min],
     ["max", Function::Max],
+    ["bucket", Function::Bucket],
     // array underscore functions
     ["_max", Function::ArrayMax],
     ["_min", Function::ArrayMin],
@@ -876,6 +878,9 @@ pub(crate) fn arity_error(name: &str, got: usize, arity: usize) -> CompileError 
 
 /// The fewest arguments `min` and `max` take: they take any number above it.
 pub(crate) const MIN_MAX_ARGS: usize = 2;
+
+/// The fewest arguments `bucket` takes: the value and two edges (one interval).
+pub(crate) const BUCKET_ARGS: usize = 3;
 
 /// The error for a call of the variadic builtin `name` with `got` arguments, fewer than `min`.
 pub(crate) fn min_arity_error(name: &str, got: usize, min: usize) -> CompileError {
@@ -1194,6 +1199,8 @@ impl Function {
             LastPart => (smallvec![Str, Str], Str),
             // Any number of items (at least 2, checked in `cfg`), compared together.
             Min | Max => (smallvec![Str; incoming.len()], Str),
+            // bucket(x, e1, e2, ...): x and 2 or more edges (checked in `cfg`), all numbers.
+            Bucket => (smallvec![Float; incoming.len()], Int),
             StrCmp => (smallvec![Str, Str], Int),
             Similar => (smallvec![Str, Str], Float),
             GetEnv => (smallvec![Str, Str], Str),
@@ -1640,6 +1647,8 @@ impl Function {
             Repeat | Wrap => 2,
             // Two items or more (see `MIN_MAX_ARGS`).
             Min | Max => return None,
+            // x and two edges or more (see `BUCKET_ARGS`).
+            Bucket => return None,
             Seq => 3,
             Uniq => 2,
             Strnum | ToFloat | OfmtStr | ExactStr => 1,
@@ -1705,6 +1714,7 @@ impl Function {
             },
             Binop(Plus) | Binop(Minus) | Binop(Mod) => Ok(step_arith(&args[0], &args[1])),
             Min | Max => Ok(Scalar(BaseTy::Str).abs()),
+            Bucket => Ok(Scalar(BaseTy::Int).abs()),
             Rand | Binop(Div) | Binop(Pow) | Binop(Mult) => Ok(Scalar(BaseTy::Float).abs()),
             Setcol => Ok(Scalar(BaseTy::Null).abs()),
             Clear | SubstrIndex | SubstrLastIndex | Srand | ReseedRng | Unop(Not)

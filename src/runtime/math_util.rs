@@ -30,6 +30,16 @@ pub fn max(items: &[&str]) -> String {
     pick(items, Ordering::Greater)
 }
 
+/// The 1-based index of the interval `[edges[i-1], edges[i])` holding `x`, or 0 if `x` is in none
+/// of them (below the first edge, at or above the last one, or NaN). Edges are expected in
+/// ascending order; the first matching interval wins.
+pub fn bucket(x: Float, edges: &[Float]) -> Int {
+    edges
+        .windows(2)
+        .position(|w| x >= w[0] && x < w[1])
+        .map_or(0, |i| i as Int + 1)
+}
+
 /// Pick the min/max item: compare as numbers if all items look numeric (by the same strnum rules
 /// as comparisons: surrounding blanks allowed, hex such as `0x20`, but not a bare `inf`/`nan`),
 /// otherwise as strings. On ties the earliest item wins; no items give "".
@@ -1014,6 +1024,22 @@ fn value_to_float(value: &Value<DefaultNumericTypes>) -> Float {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bucket_half_open_intervals() {
+        use super::bucket;
+        let edges = [0.0, 10.0, 20.0, 30.0];
+        assert_eq!(bucket(5.0, &edges), 1);
+        assert_eq!(bucket(15.0, &edges), 2);
+        assert_eq!(bucket(50.0, &edges), 0);
+        assert_eq!(bucket(0.0, &edges), 1);
+        assert_eq!(bucket(10.0, &edges), 2);
+        assert_eq!(bucket(30.0, &edges), 0);
+        assert_eq!(bucket(-0.1, &edges), 0);
+        assert_eq!(bucket(f64::NAN, &edges), 0);
+        assert_eq!(bucket(f64::INFINITY, &[0.0, f64::INFINITY]), 0);
+        assert_eq!(bucket(1e300, &[0.0, f64::INFINITY]), 1);
+    }
+
     use super::*;
 
     #[test]

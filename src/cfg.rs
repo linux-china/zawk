@@ -4229,6 +4229,14 @@ where
                             builtins::MIN_MAX_ARGS,
                         ));
                     }
+                    // bucket(x, e1, e2, ...) takes the value and at least 2 edges.
+                    builtins::Function::Bucket if args_len < builtins::BUCKET_ARGS => {
+                        return Err(builtins::min_arity_error(
+                            &call_name(fname),
+                            args_len,
+                            builtins::BUCKET_ARGS,
+                        ));
+                    }
                     // jev(record, instructions) => jev(to_json(record), instructions, jev_threshold)
                     // jev_prob(record, instructions) => jev_prob(to_json(record), instructions)
                     // jev_choice(record, instructions, options) => jev_choice(to_json(record), instructions, to_json(options))

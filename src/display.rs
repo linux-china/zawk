@@ -313,6 +313,7 @@ impl Display for Function {
             ToCsv => write!(f, "to_csv"),
             Min => write!(f, "min"),
             Max => write!(f, "max"),
+            Bucket => write!(f, "bucket"),
             ArrayMax => write!(f, "_max"),
             ArrayMin => write!(f, "_min"),
             ArraySum => write!(f, "_sum"),

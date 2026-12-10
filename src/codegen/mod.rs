@@ -55,6 +55,8 @@ fn inline_int_var_offset(var: builtins::Variable) -> Option<i32> {
 
 pub(crate) type Ref = (NumTy, compile::Ty);
 pub(crate) type StrReg<'a> = bytecode::Reg<runtime::Str<'a>>;
+pub(crate) type IntReg = bytecode::Reg<runtime::Int>;
+pub(crate) type FloatReg = bytecode::Reg<runtime::Float>;
 
 pub(crate) struct Sig<'a, C: Backend + ?Sized> {
     #[allow(dead_code)]
@@ -515,6 +517,10 @@ pub(crate) trait CodeGenerator: Backend {
     /// Stores the smallest (or, with `is_max`, the largest) of `args` in `dst` (see
     /// `math_util::min`).
     fn min_max_n(&mut self, dst: &StrReg, args: &[StrReg], is_max: bool) -> Result<()>;
+
+    /// Stores in `dst` the 1-based index of the interval of `edges` holding `x`, 0 if none (see
+    /// `math_util::bucket`).
+    fn bucket_n(&mut self, dst: &IntReg, x: &FloatReg, edges: &[FloatReg]) -> Result<()>;
 
     /// Stores in `dst` (a string or an integer register) the result of the DataFrame function
     /// `op` (see `runtime::df::DfOp::code`) called with `args`.
@@ -2059,6 +2065,7 @@ pub(crate) trait CodeGenerator: Backend {
             }
             Min(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ false),
             Max(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ true),
+            Bucket(dst, x, edges) => self.bucket_n(dst, x, &edges[..]),
             DfStr(op, dst, args) => self.df_n(op.code(), dst.reflect(), &args[..]),
             DfInt(op, dst, args) => self.df_n(op.code(), dst.reflect(), &args[..]),
             DfColumns(dst, d, arr) => {
