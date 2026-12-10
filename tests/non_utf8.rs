@@ -193,6 +193,11 @@ const CASES: &[(&str, &str, Option<&[u8]>)] = &[
         Some(b"0"),
     ),
     (
+        "row_hash",
+        "row_hash($0) == row_hash(substr($0, 1, 3) \"\\xea\" \"x\")",
+        Some(b"0"),
+    ),
+    (
         "encrypt",
         "decrypt(\"aes-128-gcm\", encrypt(\"aes-128-gcm\", $0, \"k\"), \"k\")",
         Some(b"caf\xe9x"),
