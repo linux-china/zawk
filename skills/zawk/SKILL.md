@@ -192,6 +192,7 @@ zawk inspect -n 5 --max-rows 10000 big.csv # 5 sample rows; statistics on the fi
 zawk inspect -o md book.xlsx#Sheet2        # the report as Markdown (default: terminal tables); lists the sheets
 zawk inspect 'sqlite://app.db#users'       # also tables/queries of SQLite, MySQL, PostgreSQL; -i csv|tsv|json|jsonl|parquet|avro|xlsx
 zawk llm -i csv -H family.csv 'how many adults?' | llm   # a prompt (input samples + zawk rules) for an LLM to write the program
+zawk llm --functions math,datetime -i csv -H f.csv 'q'   # smaller prompt: only these function categories (all|none|text,json,...)
 zawk dump --prometheus http://localhost:8080/metrics     # Prometheus/OpenMetrics text -> CSV (name, labels, type, value1, value2)
 zawk functions json                        # stdlib signatures (see below); zawk lint: see above
 zawk fmt prog.awk                          # format a program (-w to rewrite the file, --check in CI)

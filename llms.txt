@@ -26,7 +26,7 @@ Things to remember to write awk script with zawk:
 - `zawk inspect [-n ROWS] [--max-rows N] [-o table|md] FILE`: format, the command line to read it, schema, sample rows and statistics of a CSV/TSV/JSON/JSON Lines/Parquet/Excel file or database table; run it before writing a program
 - `zawk lint [-i FMT] [-H] 'program' [FILE]`: check a program without running it, as a JSON report (exit 1 on errors); with the input file it also reports unknown `$FI[...]` columns, fields beyond NF and a wrong field separator
 - `zawk functions [NAME|CATEGORY] [--json]`: signatures, descriptions and examples of the standard library functions
-- `zawk llm [-i FMT] [-H] FILE 'question'`: print a prompt (input samples and zawk rules) for an LLM to write a zawk program
+- `zawk llm [-i FMT] [-H] [--functions all|none|CATEGORY,...] FILE 'question'`: print a prompt (input samples and zawk rules) for an LLM to write a zawk program; `--functions` keeps only some function categories (text, array, math, datetime, json, dataframe, ...) to shrink the prompt
 - `zawk dump --prometheus URL`: Prometheus metrics to CSV
 - `zawk fmt FILE`, `zawk test DIR`, `zawk init NAME`: format programs, run `test_*` functions, create a script from a template
 

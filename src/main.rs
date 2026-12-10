@@ -895,6 +895,13 @@ fn run_llm(matches: &clap::ArgMatches) -> ! {
             String::from_utf8_lossy(lexer::parse_string_literal(fs, &a, &mut buf)).into_owned(),
         )
     });
+    let functions = match matches.get_one::<String>("functions") {
+        Some(arg) => llm::parse_functions(arg).unwrap_or_else(|e| {
+            eprintln!("zawk: {}", e);
+            std::process::exit(2);
+        }),
+        None => None,
+    };
     let opts = llm::Options {
         input_format: matches.get_one::<String>("input-format").cloned(),
         header: matches.get_flag("parse-header"),
@@ -904,6 +911,7 @@ fn run_llm(matches: &clap::ArgMatches) -> ! {
         max_rows: matches.get_one::<u64>("max-rows").copied(),
         files,
         question,
+        functions,
     };
     match llm::prompt(&opts) {
         Ok(prompt) => {
@@ -1653,6 +1661,11 @@ fn real_main() {
             .value_parser(clap::value_parser!(u64))
             .default_value("100000")
             .help("Only read the first MAX-ROWS rows of each input file for the summary"))
+        .arg(Arg::new("functions")
+            .long("functions")
+            .value_name("all|none|CATEGORY,...")
+            .default_value("all")
+            .help(format!("The builtin function reference in the prompt: all of it, none, or only these comma-separated categories ({}); the prompt tells the LLM to look up others with `zawk functions`", llm::category_names())))
         .arg(Arg::new("args")
             .num_args(1..)
             .required(true)
