@@ -2145,9 +2145,128 @@ pub(crate) fn find(filter: Option<&str>) -> Vec<&'static FunctionDoc> {
         .collect()
 }
 
+/// Fuzzy search: the docs that match every whitespace-separated term of `query`, best first.
+///
+/// A term matches a function by its name (exactly, as a prefix, as a substring, as a
+/// subsequence like `strftm` for `strftime`, or with one typo against a `_`-separated part of
+/// the name), by its category, or by a word in its summary, signature or example; all
+/// comparisons ignore case. Functions with equal scores keep their reference order.
+pub(crate) fn search<'a>(docs: &[&'a FunctionDoc], query: &str) -> Vec<&'a FunctionDoc> {
+    let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
+    if terms.is_empty() {
+        return docs.to_vec();
+    }
+    let mut scored: Vec<(u32, usize, &FunctionDoc)> = docs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let mut total = 0;
+            for term in &terms {
+                let score = term_score(f, term);
+                if score == 0 {
+                    return None;
+                }
+                total += score;
+            }
+            Some((total, i, *f))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, f)| f).collect()
+}
+
+fn term_score(f: &FunctionDoc, term: &str) -> u32 {
+    let name = f.name.to_lowercase();
+    let category = f.category.to_lowercase();
+    if name == *term {
+        return 100;
+    }
+    let mut score = 0;
+    if name.starts_with(term) {
+        score = score.max(70);
+    } else if name.contains(term) {
+        score = score.max(50);
+    }
+    if category == *term || category.split('/').any(|c| c == term) {
+        score = score.max(45);
+    } else if category.contains(term) {
+        score = score.max(30);
+    }
+    let summary = f.summary.to_lowercase();
+    if contains_word(&summary, term) {
+        score = score.max(25);
+    } else if starts_word(&summary, term) {
+        score = score.max(15);
+    }
+    if score > 0 {
+        // more mentions in the summary and example rank higher among equals
+        let mentions = summary.matches(term).count() + f.example.to_lowercase().matches(term).count();
+        return score + mentions.min(5) as u32;
+    }
+    if f.signature.to_lowercase().contains(term) || f.example.to_lowercase().contains(term) {
+        return 10;
+    }
+    if term.chars().count() >= 3 && is_subsequence(term, &name) {
+        return 8;
+    }
+    if term.chars().count() >= 4 && name.split('_').any(|part| within_one_edit(term, part)) {
+        return 6;
+    }
+    0
+}
+
+/// Whether `text` contains `word` delimited by non-identifier characters.
+fn contains_word(text: &str, word: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(i, w)| {
+        !text[..i].chars().next_back().is_some_and(is_ident)
+            && !text[i + w.len()..].chars().next().is_some_and(is_ident)
+    })
+}
+
+/// Whether a word of `text` starts with `prefix`.
+fn starts_word(text: &str, prefix: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(prefix)
+        .any(|(i, _)| !text[..i].chars().next_back().is_some_and(is_ident))
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut chars = haystack.chars();
+    needle.chars().all(|c| chars.any(|h| h == c))
+}
+
+/// Whether `a` and `b` differ by at most one insertion, deletion or substitution.
+fn within_one_edit(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let prefix = short.iter().zip(long.iter()).take_while(|(x, y)| x == y).count();
+    if prefix == short.len() {
+        return true;
+    }
+    let skip = if short.len() == long.len() { 1 } else { 0 };
+    short[prefix + skip..] == long[prefix + 1..]
+}
+
 /// NDJSON with one function per line: compact for agents, streamable, and still greppable.
 pub(crate) fn render_ndjson(docs: &[&FunctionDoc]) -> String {
     docs.iter().map(|f| format!("{}\n", f.to_json())).collect()
+}
+
+/// Search results in rank order, each with its category, since a ranked list is not grouped.
+pub(crate) fn render_ranked(docs: &[&FunctionDoc]) -> String {
+    docs.iter()
+        .map(|f| {
+            format!(
+                "{}  [{}]\n    {}  e.g. {}\n",
+                f.signature, f.category, f.summary, f.example
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn render_text(docs: &[&FunctionDoc]) -> String {
@@ -2177,6 +2296,35 @@ mod tests {
 
     /// Builtins that are parsed as syntax rather than looked up in `FUNCTIONS`.
     const SYNTAX_FUNCTIONS: &[&str] = &["sprintf", "assert", "assert_eq"];
+
+    #[test]
+    fn search_functions() {
+        let all = find(None);
+        let names = |q: &str| -> Vec<&str> { search(&all, q).iter().map(|f| f.name).collect() };
+        // exact name first
+        assert_eq!(names("strftime")[0], "strftime");
+        // category match
+        let date = names("date");
+        assert!(date.contains(&"strftime") && date.contains(&"mktime"), "{:?}", date);
+        // case-insensitive, multiple terms are ANDed
+        let parsed = names("DATE parse");
+        assert!(!parsed.is_empty() && parsed.len() < date.len(), "{:?}", parsed);
+        // subsequence and typo
+        assert!(names("strftm").contains(&"strftime"));
+        assert!(names("timestmp").iter().any(|n| n.contains("timestamp") || n.contains("time")));
+        assert!(names("no-such-function-zz").is_empty());
+        assert_eq!(names("  ").len(), all.len());
+    }
+
+    #[test]
+    fn one_edit() {
+        assert!(within_one_edit("abc", "abc"));
+        assert!(within_one_edit("abc", "abd"));
+        assert!(within_one_edit("abc", "ab"));
+        assert!(within_one_edit("ac", "abc"));
+        assert!(!within_one_edit("abc", "xyz"));
+        assert!(!within_one_edit("a", "abc"));
+    }
 
     #[test]
     fn docs_cover_all_builtins() {

@@ -1148,6 +1148,7 @@ See: [OS, I/O & Misc](./stdlib/os-io.md)
 |---------------------------------------|-----------------------------------|
 | `zawk init demo.awk`                  | Create an AWK file with help info |
 | `zawk functions trim`                 | List builtin functions            |
+| `zawk functions --search date`        | Fuzzy search builtin functions    |
 | `zawk fmt demo.awk`                   | Format a program                  |
 | `zawk lint demo.awk`                  | Check a program, report as JSON   |
 | `zawk lint -H -i csv -f demo.awk`     | Lint for CSV                      |

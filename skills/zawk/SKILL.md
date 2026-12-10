@@ -34,6 +34,7 @@ Don't guess function names or argument orders: ask zawk. It is cheaper than read
 zawk functions                 # all functions, grouped by category: signature, summary, example
 zawk functions json            # functions whose name contains "json"
 zawk functions Crypto          # one category (Text, Parser, Array, Math, Date/Time, JSON, Network, Database, ...)
+zawk functions --search "date parse"   # fuzzy search by what it does, best first (all words must match; exit 1 if none)
 zawk functions --json trim     # machine readable, one function per line:
 # {"name":"trim","category":"Text","signature":"trim(s: str[, chars: str]) -> str",
 #  "params":[{"name":"s","type":"str","optional":false},{"name":"chars","type":"str","optional":true}],
