@@ -645,6 +645,7 @@ static_map!(
     ["bar", Function::Bar],
     ["path_join", Function::Text(TextOp::PathJoin)],
     ["nfc_normalize", Function::Text(TextOp::NfcNormalize)],
+    ["normalize_space", Function::Text(TextOp::NormalizeSpace)],
     ["encode", Function::Encode],
     ["decode", Function::Decode],
     ["digest", Function::Digest],

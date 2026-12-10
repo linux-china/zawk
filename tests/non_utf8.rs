@@ -81,6 +81,11 @@ const CASES: &[(&str, &str, Option<&[u8]>)] = &[
     ("path_join", "path_join($0, $0)", Some(b"caf\xe9x/caf\xe9x")),
     ("nfc_normalize", "nfc_normalize($0)", Some(b"caf\xe9x")),
     (
+        "normalize_space",
+        "normalize_space(\" \" $0 \"  x \")",
+        Some(b"caf\xe9x x"),
+    ),
+    (
         "eq_ignore_case",
         "eq_ignore_case($0, toupper($0)) eq_ignore_case($0, \"caf\\303\\251x\")",
         Some(b"10"),

@@ -451,6 +451,13 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         r#"nfc_normalize("cafe\xcc\x81") == "café""#,
     ),
     d(
+        "normalize_space",
+        TEXT,
+        "normalize_space(s: str) -> str",
+        "Clean text: remove invisible characters (zero-width space, word joiner, BOM; ZWJ/ZWNJ outside emoji and non-Latin words), collapse every run of whitespace (also NBSP and other Unicode spaces) into one space, and trim the ends.",
+        r#"normalize_space("\xef\xbb\xbf a\xc2\xa0\xc2\xa0b\t c ")"#,
+    ),
+    d(
         "replace",
         TEXT,
         "replace(s: str, from: str, to: str) -> str",

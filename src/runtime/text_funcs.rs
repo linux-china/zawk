@@ -1,5 +1,6 @@
 //! `reverse`, `ltrim`, `rtrim`, `replace`, `translate`, `left`, `right`, `chr`, `ord`,
-//! `path_join`, `nfc_normalize` and `bar`: string functions that mirror DuckDB's functions of the same name.
+//! `path_join`, `nfc_normalize` and `bar`: string functions that mirror DuckDB's functions of the same name,
+//! and `normalize_space` for data cleaning.
 //!
 //! They work on characters: bytes that are not valid UTF-8 are kept, each one counting as one
 //! character, as in `length` and `substr`.
@@ -25,10 +26,11 @@ pub enum TextOp {
     Chr,
     PathJoin,
     NfcNormalize,
+    NormalizeSpace,
 }
 
 impl TextOp {
-    const ALL: [TextOp; 10] = [
+    const ALL: [TextOp; 11] = [
         TextOp::Reverse,
         TextOp::LTrim,
         TextOp::RTrim,
@@ -39,6 +41,7 @@ impl TextOp {
         TextOp::Chr,
         TextOp::PathJoin,
         TextOp::NfcNormalize,
+        TextOp::NormalizeSpace,
     ];
 
     pub fn func_name(self) -> &'static str {
@@ -53,13 +56,16 @@ impl TextOp {
             TextOp::Chr => "chr",
             TextOp::PathJoin => "path_join",
             TextOp::NfcNormalize => "nfc_normalize",
+            TextOp::NormalizeSpace => "normalize_space",
         }
     }
 
     /// The number of arguments the function takes when called by name, as `(required, max)`.
     pub fn arg_range(self) -> (usize, usize) {
         match self {
-            TextOp::Reverse | TextOp::Chr | TextOp::NfcNormalize => (1, 1),
+            TextOp::Reverse | TextOp::Chr | TextOp::NfcNormalize | TextOp::NormalizeSpace => {
+                (1, 1)
+            }
             TextOp::LTrim | TextOp::RTrim => (1, 2),
             TextOp::Left | TextOp::Right | TextOp::PathJoin => (2, 2),
             TextOp::Replace | TextOp::Translate => (3, 3),
@@ -100,6 +106,7 @@ pub fn eval(op: TextOp, a: &[u8], b: &[u8], c: &[u8]) -> Vec<u8> {
         TextOp::Chr => chr(to_int(a)),
         TextOp::PathJoin => path_join(a, b),
         TextOp::NfcNormalize => nfc_normalize(a),
+        TextOp::NormalizeSpace => normalize_space(a),
         TextOp::LTrim | TextOp::RTrim => unreachable!("ltrim/rtrim are Str::trim_sides"),
     }
 }
@@ -174,6 +181,73 @@ pub fn nfc_normalize(bs: &[u8]) -> Vec<u8> {
         res.extend_from_slice(chunk.invalid());
     }
     res
+}
+
+/// `normalize_space(s)`: `s` cleaned for comparison and grouping: invisible characters removed,
+/// every run of whitespace (ASCII and Unicode: tab, newline, NBSP U+00A0, U+202F, U+2000-U+200A,
+/// ideographic space U+3000, ...) collapsed into one ASCII space, and the ends trimmed.
+///
+/// The invisible characters are the zero-width space U+200B, the word joiner U+2060, the
+/// invisible operators U+2061-U+2064, the BOM / zero-width no-break space U+FEFF and the Mongolian
+/// vowel separator U+180E. The zero-width non-joiner U+200C and joiner U+200D are removed too,
+/// except between two non-ASCII characters, where they are part of the text: emoji sequences
+/// (`👨‍👩‍👧`) and scripts such as Persian or Devanagari. Bytes that are not valid UTF-8 are kept.
+pub fn normalize_space(bs: &[u8]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(bs.len());
+    // A whitespace run (or the start) since the last character written.
+    let mut space = false;
+    // The last character written, if it is not followed by whitespace or invalid bytes.
+    let mut prev: Option<char> = None;
+    let push = |res: &mut Vec<u8>, space: &mut bool, bytes: &[u8]| {
+        if *space && !res.is_empty() {
+            res.push(b' ');
+        }
+        *space = false;
+        res.extend_from_slice(bytes);
+    };
+    if bs.is_ascii() {
+        for word in bs.split(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')) {
+            if !word.is_empty() {
+                space = true;
+                push(&mut res, &mut space, word);
+            }
+        }
+        return res;
+    }
+    let joinable = |c: char| !c.is_ascii() && !c.is_whitespace() && !is_invisible(c);
+    for chunk in bs.utf8_chunks() {
+        let mut chars = chunk.valid().chars().peekable();
+        while let Some(c) = chars.next() {
+            if c.is_whitespace() {
+                space = true;
+                prev = None;
+                continue;
+            }
+            if is_invisible(c) {
+                let joiner = matches!(c, '\u{200C}' | '\u{200D}')
+                    && prev.is_some_and(joinable)
+                    && chars.peek().is_some_and(|&n| joinable(n));
+                if !joiner {
+                    continue;
+                }
+            }
+            push(&mut res, &mut space, c.encode_utf8(&mut [0; 4]).as_bytes());
+            prev = Some(c);
+        }
+        if !chunk.invalid().is_empty() {
+            push(&mut res, &mut space, chunk.invalid());
+            prev = None;
+        }
+    }
+    res
+}
+
+/// Characters that take no room and that `normalize_space` removes (see there for U+200C/U+200D).
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{180E}'
+    )
 }
 
 /// `replace(s, from, to)`: every occurrence of the text `from` replaced by `to`, from left to
@@ -448,6 +522,29 @@ mod tests {
         assert_eq!(text(TextOp::PathJoin, "", "b", ""), "b");
         assert_eq!(text(TextOp::PathJoin, "a", "", ""), "a");
         assert_eq!(text(TextOp::PathJoin, "/", "b", ""), "/b");
+    }
+
+    #[test]
+    fn normalize_space_cleans() {
+        let n = |s: &[u8]| normalize_space(s);
+        assert_eq!(n(b"  a \t b\r\n\x0b c  "), b"a b c");
+        assert_eq!(n(b""), b"");
+        assert_eq!(n(b" \t\n "), b"");
+        assert_eq!(n(b"abc"), b"abc");
+        let s = |t: &str| String::from_utf8(normalize_space(t.as_bytes())).unwrap();
+        // NBSP, narrow NBSP, em space, ideographic space
+        assert_eq!(s("1\u{a0}000\u{202f}kg\u{2003}x\u{3000}y"), "1 000 kg x y");
+        // BOM, zero-width space, word joiner removed, also between spaces
+        assert_eq!(s("\u{feff}id"), "id");
+        assert_eq!(s("ab\u{200b}c\u{2060}d"), "abcd");
+        assert_eq!(s("a \u{200b} b\u{200b}"), "a b");
+        assert_eq!(s("\u{200b}"), "");
+        // ZWJ/ZWNJ kept inside emoji sequences and non-Latin words, removed elsewhere
+        assert_eq!(s("\u{1f468}\u{200d}\u{1f469}"), "\u{1f468}\u{200d}\u{1f469}");
+        assert_eq!(s("\u{645}\u{200c}\u{6cc}"), "\u{645}\u{200c}\u{6cc}");
+        assert_eq!(s("a\u{200d}b \u{200c}\u{4e2d}\u{200d}"), "ab \u{4e2d}");
+        // invalid UTF-8 kept
+        assert_eq!(normalize_space(b" caf\xe9 \xc2\xa0x"), b"caf\xe9 x");
     }
 
     #[test]

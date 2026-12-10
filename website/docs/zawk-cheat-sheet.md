@@ -971,6 +971,7 @@ zawk -H -i csv -p r -j 8 '{sum += $3} END {print sum}' demo.csv
 |-------------------------------------------|-----------------------------------|
 | `trim(s)`, `trim("[a]", "[]")`            | Remove whitespace or given chars  |
 | `ltrim(s)`, `rtrim(s, "0")`               | Trim the start or the end only    |
+| `normalize_space(s)`                      | Collapse whitespace (also NBSP), drop zero-width chars and BOM |
 | `replace("a.b", ".", "-")`                | `a-b` (plain text, no regex)      |
 | `translate("hello", "el", "ip")`          | `hippo` (like `tr`)               |
 | `left(s, 3)`, `right(s, 3)`, `reverse(s)` | First/last chars, reversed        |

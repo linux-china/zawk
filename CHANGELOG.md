@@ -1,5 +1,7 @@
 # Unreleased
 
+* Add `normalize_space(s)`: clean text for comparing, grouping and joining: invisible characters (zero-width space U+200B, word joiner U+2060, BOM U+FEFF; ZWJ/ZWNJ except between two non-ASCII characters, as in emoji sequences) are removed, every run of whitespace, ASCII or Unicode (NBSP U+00A0, U+202F, U+3000, ...), is collapsed into one space, and the ends are trimmed: `normalize_space("\xef\xbb\xbf Jackie\xc2\xa0\xc2\xa0Chan\t")` is `"Jackie Chan"`
+
 # Version 0.8.1 (2026-12-10)
 
 * Add `bucket(x, e1, e2, ...)`: put a number into buckets. The edges `e1 < e2 < ...` (at least 2) define the half-open intervals `[e1, e2)`, `[e2, e3)`, ..., and the result is the 1-based index of the interval holding `x`; `0` when `x` is below the first edge, at or above the last one, or not a number: `bucket(15, 0, 10, 20, 30)` is `2`, `{ count[bucket($3, 0, 18, 40, 65, 200)]++ }` counts rows by age group

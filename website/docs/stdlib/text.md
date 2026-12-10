@@ -28,6 +28,7 @@ Text is UTF-8: positions and lengths count characters, not bytes.
 trim("  hi  ")                 # "hi"
 trim("[hello]", "[]")          # "hello": any of the chars, from both ends
 ltrim("  hi  "); rtrim("0.500", "0")  # "hi  ", "0.5": one end only
+normalize_space(" a\xc2\xa0\xc2\xa0b\t\xe2\x80\x8b ")  # "a b": whitespace collapsed (also NBSP), zero-width chars and BOM removed
 truncate($1, 10)               # at most 10 chars
 truncate($1, 10, "...")        # with a suffix
 pad("hello", 10, "*")          # "***hello**"

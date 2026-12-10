@@ -789,6 +789,14 @@ fn match_call_pattern_does_not_treat_regex_arrow_as_match_arm() {
 }
 
 #[test]
+fn normalize_space_cleans_text() {
+    assert_both_backends(
+        r#"BEGIN { s = "\xef\xbb\xbf  Jackie\xc2\xa0\xc2\xa0Chan\t\xe2\x80\x8b \n"; t = normalize_space(s); print "[" t "]", length(t), normalize_space("") == "", normalize_space(" a  b "), normalize_space("a\xc2\xa0b") == normalize_space("a \xe2\x80\x8bb") }"#,
+        "[Jackie Chan] 11 1 a b 1\n",
+    );
+}
+
+#[test]
 fn nfc_normalize_strptime_uuid_extract_timestamp() {
     assert_both_backends(
         r#"BEGIN { s = "cafe\xcc\x81"; print nfc_normalize(s) == "caf\xc3\xa9", length(s), length(nfc_normalize(s)), nfc_normalize("abc") }"#,

@@ -85,6 +85,7 @@ const PURE_BUILTINS: &[&str] = &[
     "min",
     "max",
     "trim",
+    "normalize_space",
     "truncate",
     "starts_with",
     "ends_with",

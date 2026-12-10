@@ -259,6 +259,26 @@ nfc_normalize("cafe\xcc\x81") == "café"   # 1: "e" + U+0301 COMBINING ACUTE ACC
 { count[nfc_normalize($1)]++ }            # "é" counted once, however it is encoded
 ```
 
+### normalize_space
+
+`normalize_space(s)`: `s` cleaned for comparing, grouping and joining, a common data-cleaning step for text copied from
+web pages, Excel or other systems:
+
+- invisible characters are removed: zero-width space U+200B, word joiner U+2060 (and U+2061-U+2064), BOM / zero-width
+  no-break space U+FEFF, Mongolian vowel separator U+180E. The zero-width non-joiner U+200C and joiner U+200D are removed
+  too, except between two non-ASCII characters, where they are part of the text (emoji sequences such as `👨‍👩‍👧`,
+  Persian or Indic words);
+- every run of whitespace, ASCII (space, `\t`, `\n`, `\r`, `\v`, `\f`) or Unicode (NBSP U+00A0, narrow NBSP U+202F,
+  U+2000-U+200A, ideographic space U+3000, ...), is collapsed into one ASCII space;
+- leading and trailing whitespace is trimmed.
+
+Bytes that are not valid UTF-8 are kept.
+
+```awk
+normalize_space("\xef\xbb\xbf  Jackie\xc2\xa0\xc2\xa0Chan\t")   # "Jackie Chan": BOM, NBSP and tab cleaned
+{ count[normalize_space($1)]++ }                              # "Leo Chen", " Leo  Chen" and "Leo\u200bChen" ... counted once
+```
+
 ### chr/ord
 
 `chr(n)`: the character with the Unicode code point `n`, `""` when `n` is not a code point.
