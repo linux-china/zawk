@@ -1591,6 +1591,21 @@ this as well"#
         "1 3 1 3\n1 8 11\ne a\n10 x\n[] [b]\n-1.5 -1.5\n"
     );
 
+    // bucket(x, e1, e2, ...): the 1-based index of the interval [e(i), e(i+1)) holding x, else 0.
+    test_program!(
+        bucket_intervals,
+        r#"BEGIN {
+    print bucket(5, 0, 10, 20, 30), bucket(15, 0, 10, 20, 30), bucket(50, 0, 10, 20, 30)
+    print bucket(0, 0, 10, 20, 30), bucket(10, 0, 10, 20, 30), bucket(29.9, 0, 10, 20, 30), bucket(30, 0, 10, 20, 30)
+    print bucket(-1, 0, 10), bucket(0.5, 0, 1), bucket(-2.5, -5, -2, 0, 2.5), bucket("7", 0, "5", 10)
+    x = 3; e = 2; print bucket(x * 2, 0, e, e * 2, e * 4), bucket(x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+}
+{ printf "%d ", bucket($1, 0, 18, 40, 65) }
+END { print "" }"#,
+        "1 2 0\n1 2 3 0\n0 1 1 2\n3 3\n1 2 2 3 0 0 \n",
+        @input "5\n18\n39.5\n64\n65\n-3\n"
+    );
+
     test_program!(map_global_var, r#"
 BEGIN {
 	unused_string_map["a"] = "abc"

@@ -30,7 +30,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::builtins;
 use crate::bytecode::Accum;
 use crate::codegen::{
-    Backend, CodeGenerator, Config, Handles, Jit, Op, Ref, Sig, StrReg, intrinsics,
+    Backend, CodeGenerator, Config, Handles, Jit, Op, FloatReg, IntReg, Ref, Sig, StrReg, intrinsics,
 };
 use crate::common::{CompileError, Either, FileSpec, NodeIx, NumTy, Result, Stage, traverse};
 use crate::compile::{self, Typer};
@@ -2391,6 +2391,30 @@ impl<'a> CodeGenerator for View<'a> {
             external!(min)
         };
         let res = self.call_intrinsic(Op::Intrinsic(func), &mut [addr, num_args])?;
+        self.bind_val(dst.reflect(), res)
+    }
+
+    fn bucket_n(&mut self, dst: &IntReg, x: &FloatReg, edges: &[FloatReg]) -> Result<()> {
+        // An array of the edges (f64) on the stack, passed by address and length.
+        let len = u32::try_from(edges.len()).expect("too many bucket edges");
+        let slot_size = mem::size_of::<f64>() as i32;
+        let bytes = len
+            .max(1)
+            .checked_mul(slot_size as u32)
+            .expect("too many bucket edges");
+        let slot = self.stack_slot_bytes(bytes);
+        let void_ptr_ty = self.void_ptr_ty();
+        for (ix, reg) in edges.iter().cloned().enumerate() {
+            let edge = self.get_val(reg.reflect())?;
+            self.builder
+                .ins()
+                .stack_store(void_ptr_ty, edge, slot, ix as i32 * slot_size);
+        }
+        let addr = self.builder.ins().stack_addr(void_ptr_ty, slot, 0);
+        let num_edges = self.const_int(len as _);
+        let x = self.get_val(x.reflect())?;
+        let res =
+            self.call_intrinsic(Op::Intrinsic(external!(bucket)), &mut [x, addr, num_edges])?;
         self.bind_val(dst.reflect(), res)
     }
 

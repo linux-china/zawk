@@ -2402,6 +2402,14 @@ impl<'a, LR: LineReader> Interp<'a, LR> {
                         let res = self.pick_str(args, runtime::math_util::max);
                         *index_mut(&mut self.strs, dst) = Str::from(res);
                     }
+                    Bucket(dst, x, edges) => {
+                        let x = *index(&self.floats, x);
+                        let edges = edges
+                            .iter()
+                            .map(|e| *index(&self.floats, e))
+                            .collect::<smallvec::SmallVec<[Float; 8]>>();
+                        *index_mut(&mut self.ints, dst) = runtime::math_util::bucket(x, &edges);
+                    }
                     DfStr(op, dst, args) => {
                         let vals: smallvec::SmallVec<[Str<'a>; 4]> =
                             args.iter().map(|a| index(&self.strs, a).clone()).collect();

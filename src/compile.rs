@@ -3683,6 +3683,12 @@ impl<'a, 'b> View<'a, 'b> {
                     })
                 }
             }
+            Bucket => {
+                if res_reg != UNUSED {
+                    let edges = conv_regs[1..].iter().map(|r| (*r).into()).collect();
+                    self.pushl(LL::Bucket(res_reg.into(), conv_regs[0].into(), edges))
+                }
+            }
             Seq => {
                 if res_reg != UNUSED {
                     self.pushl(LL::Seq(

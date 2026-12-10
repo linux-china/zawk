@@ -745,6 +745,12 @@ pub(crate) mod boilerplate {
                     f(dst.into(), Some(x.into()));
                 }
             }
+            Bucket(dst, x, edges) => {
+                f(dst.into(), Some(x.into()));
+                for e in edges {
+                    f(dst.into(), Some(e.into()));
+                }
+            }
             DfStr(_, dst, args) => {
                 f(dst.into(), None);
                 for x in args {

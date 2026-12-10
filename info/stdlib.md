@@ -1011,6 +1011,17 @@ dec_cmp("1.10", "1.1")             # 0; -1 or 1 when the first is smaller or gre
   `0x20` is 32, and signed `+inf`/`-inf`/`+nan`/`-nan` are numbers, but a bare `inf`, `nan` or `infinity` is a string
   (so `min("inf", 10, 9)` compares as strings and is `10`).
 
+### bucket
+
+`bucket(x, e1, e2, ...)`: put a number into buckets. The edges `e1 < e2 < ...` (at least 2) define the half-open
+intervals `[e1, e2)`, `[e2, e3)`, ..., and the result is the 1-based index of the interval holding `x`, i.e. `i` for
+`x >= e(i) && x < e(i+1)`; `0` when `x` is below the first edge, at or above the last one, or not a number.
+
+```awk
+BEGIN { print bucket(5, 0, 10, 20, 30), bucket(15, 0, 10, 20, 30), bucket(50, 0, 10, 20, 30) }  # 1 2 0
+{ count[bucket($3, 0, 18, 40, 65, 200)]++ }
+```
+
 ### mkbool
 
 the return value is `0` or `1` for `mkbool(s)`.

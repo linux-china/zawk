@@ -1093,6 +1093,13 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         r#"max("A", "B")"#,
     ),
     d(
+        "bucket",
+        MATH,
+        "bucket(x: num, e1: num, e2: num, rest: num...) -> int",
+        "Index (from 1) of the interval [e1, e2), [e2, e3), ... holding x; 0 if x is in none of them.",
+        "bucket($2, 0, 10, 20, 30)",
+    ),
+    d(
         "eval",
         MATH,
         "eval(formula: str[, context: map[str]str]) -> float",
