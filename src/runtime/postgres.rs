@@ -212,17 +212,16 @@ impl PgParam {
 }
 
 /// Parse an integer, also accepting the integral float forms awk produces, such as `5.0` or `1e3`.
+/// The text is converted exactly (see [`crate::runtime::typed_value::parse_int`]), never through `f64`, so a
+/// value such as `9007199254740993.0` is not rounded into a different key.
 fn parse_integer(value: &str) -> Result<i64, Box<dyn Error + Sync + Send>> {
-    if let Ok(n) = value.parse::<i64>() {
-        return Ok(n);
-    }
-    let f = value.parse::<f64>().map_err(|_| "not a number")?;
-    // 2^63 is exactly representable, so `f < 2^63` keeps the cast in range
-    if f.fract() == 0.0 && f >= i64::MIN as f64 && f < -(i64::MIN as f64) {
-        Ok(f as i64)
-    } else {
-        Err("not an integer".into())
-    }
+    crate::runtime::typed_value::parse_int(value).ok_or_else(|| {
+        if value.parse::<f64>().is_err() {
+            "not a number".into()
+        } else {
+            "not an integer".into()
+        }
+    })
 }
 
 fn parse_time(text: &str) -> Result<chrono::NaiveTime, chrono::ParseError> {
@@ -779,6 +778,24 @@ mod tests {
 
     #[test]
     fn test_spike() {}
+
+    #[test]
+    fn integer_parameters_are_exact() {
+        assert_eq!(parse_integer("42").unwrap(), 42);
+        assert_eq!(parse_integer("1e3").unwrap(), 1000);
+        assert_eq!(parse_integer("-2.0").unwrap(), -2);
+        assert_eq!(parse_integer("9223372036854775807.0").unwrap(), i64::MAX);
+        assert_eq!(parse_integer("-9223372036854775808.0").unwrap(), i64::MIN);
+        // not rounded through f64
+        assert_eq!(parse_integer("9007199254740993.0").unwrap(), 9007199254740993);
+        assert!(parse_integer("1.00000000000000001").is_err());
+        assert!(parse_integer("-9223372036854775809").is_err());
+        assert!(parse_integer("9223372036854775808.0").is_err());
+        assert!(parse_integer("1.5").is_err());
+        assert!(parse_integer("1e400").is_err());
+        assert_eq!(parse_integer("abc").unwrap_err().to_string(), "not a number");
+        assert_eq!(parse_integer("1.5").unwrap_err().to_string(), "not an integer");
+    }
 
     #[test]
     fn unsupported_column_reported_once() {

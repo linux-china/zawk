@@ -27,9 +27,6 @@ pub(crate) fn unescape_tsv(raw: &[u8]) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// An integer from an integer literal, or from a float literal with no fractional part (`1e3`,
-/// `2.0`). Out-of-range values and values with a fractional part are invalid (`None`) rather
-/// than saturated or truncated.
 /// An integer value: a decimal integer, or a decimal number without a fractional part (`1e3`,
 /// `-2.0`, `1.5e1`). The text is converted exactly, without going through `f64`, so values just
 /// outside the range (`-9223372036854775809`) or with more digits than `f64` keeps
