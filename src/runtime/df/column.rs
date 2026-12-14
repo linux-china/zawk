@@ -68,14 +68,25 @@ impl Value {
     }
 
     /// The number this value is in a comparison, or `None` if it compares as a string: numbers,
-    /// and strnums that look like numbers.
-    pub(crate) fn cmp_num(&self) -> Option<Float> {
+    /// and strnums that look like numbers. An integer (an `int64` cell, or a strnum that spells
+    /// one) stays exact, so `9007199254740993` and `9007199254740992` differ.
+    pub(crate) fn cmp_num(&self) -> Option<Num> {
         match self {
-            Value::Int(i) => Some(*i as Float),
-            Value::Float(f) => Some(*f),
-            Value::Bool(b) => Some(*b as Int as Float),
-            Value::Str(bs, true) => looks_numeric(bs),
+            Value::Int(i) => Some(Num::Int(*i)),
+            Value::Float(f) => Some(Num::Float(*f)),
+            Value::Bool(b) => Some(Num::Int(*b as Int)),
+            Value::Str(bs, true) => looks_numeric(bs).map(|f| Num::of_text(bs, f)),
             Value::Str(_, false) | Value::Null => None,
+        }
+    }
+
+    /// [`Value::to_num`] that keeps an integer exact (an `int64` cell, or text that spells one).
+    pub(crate) fn to_exact_num(&self) -> Num {
+        match self {
+            Value::Int(i) => Num::Int(*i),
+            Value::Bool(b) => Num::Int(*b as Int),
+            Value::Str(bs, _) => Num::of_text(bs, str_to_num(bs)),
+            v => Num::Float(v.to_num()),
         }
     }
 
@@ -121,6 +132,64 @@ impl Value {
     }
 }
 
+/// A number as a comparison sees it: an integer is kept exact rather than rounded to a float, so
+/// adjacent `int64` values past 2^53 still compare (and sort) as different.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Num {
+    Int(Int),
+    Float(Float),
+}
+
+impl Num {
+    /// The number of `bs`, whose float value is `f`: an integer when `bs` spells one that a float
+    /// cannot hold exactly (past 2^53), otherwise `f`.
+    pub(crate) fn of_text(bs: &[u8], f: Float) -> Num {
+        if f.abs() >= 9007199254740992.0
+            && f.abs() <= 9.3e18
+            && let Ok(t) = std::str::from_utf8(bs)
+            && let Ok(i) = t.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b').parse::<Int>()
+        {
+            return Num::Int(i);
+        }
+        Num::Float(f)
+    }
+
+    pub(crate) fn to_float(self) -> Float {
+        match self {
+            Num::Int(i) => i as Float,
+            Num::Float(f) => f,
+        }
+    }
+}
+
+/// Compares two numbers exactly: integers as integers, an integer and a float by their exact
+/// values (not by rounding the integer to a float). NaN is ordered as `cmp_float` orders it, so
+/// this is a total order.
+pub(crate) fn cmp_num(x: Num, y: Num) -> Ordering {
+    match (x, y) {
+        (Num::Int(a), Num::Int(b)) => a.cmp(&b),
+        (Num::Float(a), Num::Float(b)) => cmp_float(a, b),
+        (Num::Int(a), Num::Float(b)) => cmp_int_float(a, b),
+        (Num::Float(a), Num::Int(b)) => cmp_int_float(b, a).reverse(),
+    }
+}
+
+fn cmp_int_float(i: Int, f: Float) -> Ordering {
+    // 2^63: the first float past `Int::MAX`
+    const LIMIT: Float = 9223372036854775808.0;
+    if f.is_nan() {
+        cmp_float(i as Float, f)
+    } else if f >= LIMIT {
+        Ordering::Less
+    } else if f < -LIMIT {
+        Ordering::Greater
+    } else {
+        let t = f.trunc();
+        // `t` is in [-2^63, 2^63): `as` is exact
+        i.cmp(&(t as Int)).then_with(|| cmp_float(0.0, f - t))
+    }
+}
+
 /// Compares two values with awk's rules: numerically when both are numbers (or strnums that look
 /// like numbers), otherwise as strings, byte by byte. A null is the uninitialized value: 0 next to
 /// a number and "" next to a string.
@@ -128,12 +197,12 @@ pub(crate) fn awk_cmp(l: &Value, r: &Value) -> Ordering {
     match (l, r) {
         (Value::Null, Value::Null) => Ordering::Equal,
         (Value::Null, other) => match other.cmp_num() {
-            Some(n) => cmp_float(0.0, n),
+            Some(n) => cmp_num(Num::Int(0), n),
             None => (&[] as &[u8]).cmp(&*other.text(false)),
         },
         (other, Value::Null) => awk_cmp(r, other).reverse(),
         _ => match (l.cmp_num(), r.cmp_num()) {
-            (Some(x), Some(y)) => cmp_float(x, y),
+            (Some(x), Some(y)) => cmp_num(x, y),
             _ => l.text(false).cmp(&r.text(false)),
         },
     }
@@ -661,5 +730,38 @@ mod tests {
         // "" < 1 as in awk
         assert_eq!(awk_cmp(&Value::input(""), &Value::Int(1)), Ordering::Less);
         assert_eq!(awk_cmp(&Value::Null, &Value::Int(0)), Ordering::Equal);
+    }
+
+    #[test]
+    fn exact_int_cmp() {
+        const P53: Int = 1 << 53;
+        let i = |n: Int| Value::Int(n);
+        // adjacent integers past 2^53 (both signs) differ, though they round to one float
+        assert_eq!(awk_cmp(&i(P53 + 1), &i(P53)), Ordering::Greater);
+        assert_eq!(awk_cmp(&i(-P53 - 1), &i(-P53)), Ordering::Less);
+        assert_eq!(awk_cmp(&i(Int::MAX), &i(Int::MAX - 1)), Ordering::Greater);
+        assert_eq!(awk_cmp(&i(Int::MIN), &i(Int::MIN + 1)), Ordering::Less);
+        // an integer and a float by their exact values
+        let fl = |f: Float| Value::Float(f);
+        assert_eq!(awk_cmp(&i(P53 + 1), &fl(P53 as Float)), Ordering::Greater);
+        assert_eq!(awk_cmp(&fl(P53 as Float), &i(P53 + 1)), Ordering::Less);
+        assert_eq!(awk_cmp(&i(P53), &fl(P53 as Float)), Ordering::Equal);
+        assert_eq!(awk_cmp(&i(2), &fl(2.5)), Ordering::Less);
+        assert_eq!(awk_cmp(&i(-2), &fl(-2.5)), Ordering::Greater);
+        assert_eq!(awk_cmp(&i(3), &fl(3.0)), Ordering::Equal);
+        assert_eq!(awk_cmp(&i(Int::MAX), &fl(9223372036854775808.0)), Ordering::Less);
+        assert_eq!(awk_cmp(&i(Int::MIN), &fl(-9223372036854775808.0)), Ordering::Equal);
+        assert_eq!(awk_cmp(&i(Int::MIN), &fl(Float::NEG_INFINITY)), Ordering::Greater);
+        assert_eq!(awk_cmp(&i(Int::MAX), &fl(Float::INFINITY)), Ordering::Less);
+        // NaN as cmp_float orders it: above every number
+        assert_eq!(awk_cmp(&i(Int::MAX), &fl(Float::NAN)), Ordering::Less);
+        assert_eq!(awk_cmp(&fl(Float::NAN), &i(0)), Ordering::Greater);
+        // strnums that spell integers stay exact; null is 0
+        assert_eq!(awk_cmp(&Value::input("9007199254740993"), &i(P53)), Ordering::Greater);
+        assert_eq!(awk_cmp(&Value::input(" -9007199254740993 "), &i(-P53)), Ordering::Less);
+        assert_eq!(awk_cmp(&Value::input("9007199254740993"), &i(P53 + 1)), Ordering::Equal);
+        assert_eq!(awk_cmp(&Value::input("9.007199254740993e15"), &i(P53)), Ordering::Equal);
+        assert_eq!(awk_cmp(&Value::Null, &i(-1)), Ordering::Greater);
+        assert_eq!(awk_cmp(&Value::Null, &fl(0.0)), Ordering::Equal);
     }
 }

@@ -28,7 +28,8 @@ pub(crate) type Res<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tok {
-    Num(Float, bool),
+    /// A number, and its exact value when it is an integer that fits an `int64`.
+    Num(Float, Option<Int>),
     Str(Vec<u8>),
     Regex(Vec<u8>),
     Ident(String),
@@ -132,7 +133,8 @@ pub(crate) fn lex(src: &str) -> Res<Vec<(Tok, usize)>> {
                     .parse()
                     .map_err(|_| format!("invalid number `{}`", text))?;
                 i = j;
-                Tok::Num(n, int && n.abs() < 9.0e15)
+                // an integer that fits is kept exact (`9007199254740993` is not a float)
+                Tok::Num(n, if int { text.parse::<Int>().ok() } else { None })
             }
             b'$' => {
                 i += 1;
@@ -480,8 +482,8 @@ impl<'s> Parser<'s> {
             return Err(self.error("expected an expression"));
         };
         Ok(match tok {
-            Tok::Num(n, true) => Expr::Lit(Value::Int(n as Int)),
-            Tok::Num(n, false) => Expr::Lit(Value::Float(n)),
+            Tok::Num(_, Some(i)) => Expr::Lit(Value::Int(i)),
+            Tok::Num(n, None) => Expr::Lit(Value::Float(n)),
             Tok::Str(s) | Tok::Regex(s) => Expr::Lit(Value::str(s)),
             Tok::ColName(name) => Expr::ColName(name),
             Tok::ColNum(n) => Expr::ColNum(n),

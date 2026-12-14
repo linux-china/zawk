@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 use super::DataFrame;
-use super::column::{Column, ColData, Kind, Value, infer_text_kind, typed_text_column};
+use super::column::{Column, ColData, Kind, Num, Value, infer_text_kind, typed_text_column};
 use super::expr::Res;
 use crate::inspect::{self, Cell, Format, RowSink};
 use crate::runtime::str_escape;
@@ -722,9 +722,19 @@ pub(crate) fn describe(df: &DataFrame) -> String {
         let present: Vec<&Value> = values.iter().filter(|v| !v.is_missing()).collect();
         let distinct: std::collections::HashSet<Vec<u8>> =
             present.iter().map(|v| v.exact_text().into_owned()).collect();
-        let nums: Vec<f64> = present.iter().filter_map(|v| v.cmp_num()).collect();
+        let exact: Vec<Num> = present.iter().filter_map(|v| v.cmp_num()).collect();
+        let nums: Vec<f64> = exact.iter().map(|n| n.to_float()).collect();
         let numeric = !present.is_empty() && nums.len() == present.len();
-        let (min, max) = if numeric {
+        let (min, max) = if numeric && exact.iter().all(|n| matches!(n, Num::Int(_))) {
+            // exact: an `int64` column past 2^53
+            let ints = exact.iter().filter_map(|n| match n {
+                Num::Int(i) => Some(*i),
+                Num::Float(_) => None,
+            });
+            let min = ints.clone().min().unwrap_or(0);
+            let max = ints.max().unwrap_or(0);
+            (min.to_string(), max.to_string())
+        } else if numeric {
             let min = nums.iter().cloned().fold(f64::INFINITY, f64::min);
             let max = nums.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
             (fmt_num(min), fmt_num(max))

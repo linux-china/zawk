@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::DataFrame;
-use super::column::{Column, Value, cmp_float};
+use super::column::{Column, Num, Value, cmp_num};
 use super::expr::{self, EvalCtx, Parser, Res, Tok};
 
 /// Splits `s` at the commas that are not inside parentheses or quotes
@@ -59,7 +59,7 @@ fn name_token(tok: Option<Tok>) -> Option<String> {
         Tok::Ident(n) | Tok::ColName(n) => Some(n),
         Tok::Str(s) => Some(String::from_utf8_lossy(&s).into_owned()),
         Tok::ColNum(n) => Some(n.to_string()),
-        Tok::Num(n, true) => Some((n as i64).to_string()),
+        Tok::Num(_, Some(i)) => Some(i.to_string()),
         _ => None,
     }
 }
@@ -201,7 +201,7 @@ pub(super) fn mutate(
         // new column called "2"
         let pos = match tok {
             Some(Tok::ColNum(n)) => Some(n as i64),
-            Some(Tok::Num(n, true)) => Some(n as i64),
+            Some(Tok::Num(_, Some(i))) => Some(i),
             _ => None,
         };
         let name = name_token(tok).ok_or_else(|| p.error("expected a column name"))?;
@@ -256,7 +256,7 @@ enum SortMode {
 #[derive(PartialEq)]
 pub(super) enum SortVal {
     Null,
-    Num(f64),
+    Num(Num),
     Str(Vec<u8>),
 }
 
@@ -265,7 +265,7 @@ pub(super) fn cmp_sort(a: &SortVal, b: &SortVal) -> Ordering {
         (SortVal::Null, SortVal::Null) => Ordering::Equal,
         (SortVal::Null, _) => Ordering::Less,
         (_, SortVal::Null) => Ordering::Greater,
-        (SortVal::Num(x), SortVal::Num(y)) => cmp_float(*x, *y),
+        (SortVal::Num(x), SortVal::Num(y)) => cmp_num(*x, *y),
         (SortVal::Num(_), SortVal::Str(_)) => Ordering::Less,
         (SortVal::Str(_), SortVal::Num(_)) => Ordering::Greater,
         (SortVal::Str(x), SortVal::Str(y)) => x.cmp(y),
@@ -278,7 +278,7 @@ fn sort_val(v: &Value, mode: SortMode) -> SortVal {
     }
     match mode {
         SortMode::Num if v.is_missing() => SortVal::Null,
-        SortMode::Num => SortVal::Num(v.to_num()),
+        SortMode::Num => SortVal::Num(v.to_exact_num()),
         SortMode::Str if v.is_missing() => SortVal::Null,
         // exact: `1.0000001` and `1.0000002` differ, although CONVFMT prints both as `1`
         SortMode::Str => SortVal::Str(v.exact_text().into_owned()),
@@ -543,5 +543,37 @@ mod tests {
             .map(|v| if v.is_null() { "null".into() } else { v.text_lossy(false) })
             .collect();
         assert_eq!(sorted, ["", "null", "-1", "1.5", "9", "10", "2a", "2a", "b"]);
+    }
+
+    #[test]
+    fn exact_int64_sort_and_filter() {
+        const P53: i64 = 1 << 53;
+        let mut df = new("id:int").unwrap();
+        for v in [P53 + 1, P53, -P53, -P53 - 1, i64::MAX, i64::MIN] {
+            df.push_row(vec![Value::input(v.to_string())]);
+        }
+        df.push_row(vec![Value::Null]);
+        df.push_row(vec![Value::Float(P53 as f64 + 0.0)]);
+        let ids = |df: &DataFrame| -> Vec<String> {
+            let c = &df.columns[0];
+            (0..df.nrows)
+                .map(|i| if c.get(i).is_null() { "null".into() } else { c.get(i).text_lossy(false) })
+                .collect()
+        };
+        let sorted = sort(&df, "id").unwrap();
+        let (p, p1, m, m1) = (P53.to_string(), (P53 + 1).to_string(), (-P53).to_string(), (-P53 - 1).to_string());
+        assert_eq!(
+            ids(&sorted),
+            ["null", &i64::MIN.to_string(), &m1, &m, &p, &p, &p1, &i64::MAX.to_string()]
+        );
+        let num = sort(&df, "id @val_num_desc").unwrap();
+        assert_eq!(ids(&num)[..3], [i64::MAX.to_string(), p1.clone(), p.clone()]);
+        let none = HashMap::new();
+        assert_eq!(filter(&df, &format!("id == {}", P53), &none).unwrap().nrows, 2);
+        assert_eq!(filter(&df, &format!("id == {}", P53 + 1), &none).unwrap().nrows, 1);
+        assert_eq!(filter(&df, &format!("id == -{}", P53 + 1), &none).unwrap().nrows, 1);
+        assert_eq!(filter(&df, &format!("id > {}", P53), &none).unwrap().nrows, 2);
+        assert_eq!(filter(&df, &format!("id == {}.0", P53), &none).unwrap().nrows, 2);
+        assert_eq!(filter(&df, &format!("id >= {}.0", P53), &none).unwrap().nrows, 4);
     }
 }

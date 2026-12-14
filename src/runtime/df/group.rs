@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::DataFrame;
-use super::column::{Column, Value, awk_cmp};
+use super::column::{Column, Num, Value, awk_cmp, cmp_num};
 use super::expr::{EvalCtx, Expr, Parser, Res, Tok};
 use super::ops::{RowKey, cmp_sort, parse_names, row_key, sort_key};
 use crate::runtime::Float;
@@ -206,6 +206,8 @@ pub(super) fn apply(agg: &Agg, df: &DataFrame, rows: &[usize], ctx: &mut EvalCtx
             _ => Value::Null,
         });
     }
+    // all the values are exact integers (an `int64` column, or strnums that spell integers)
+    let all_int = || present().all(|v| matches!(v.cmp_num(), Some(Num::Int(_))));
     let stat = |kind| Value::num(stat_of(present().map(Value::to_num).collect(), kind, agg.q));
     Ok(match agg.kind {
         AggKind::Sum => stat(STAT_SUM),
@@ -214,7 +216,10 @@ pub(super) fn apply(agg: &Agg, df: &DataFrame, rows: &[usize], ctx: &mut EvalCtx
         AggKind::Var => stat(STAT_VAR),
         AggKind::Stddev => stat(STAT_STDDEV),
         AggKind::Mode => {
-            if present().all(|v| v.cmp_num().is_some()) {
+            if all_int() {
+                // exact: `_mode` works on floats, which merge integers past 2^53
+                text_mode(present())
+            } else if present().all(|v| v.cmp_num().is_some()) {
                 // numbers as `_mode` (the smallest on a tie)
                 stat(STAT_MODE)
             } else {
@@ -223,7 +228,25 @@ pub(super) fn apply(agg: &Agg, df: &DataFrame, rows: &[usize], ctx: &mut EvalCtx
         }
         AggKind::Min | AggKind::Max => {
             // Numbers numerically (as `_min`/`_max`); otherwise as awk compares (dates, names).
-            if present().all(|v| v.cmp_num().is_some()) {
+            if all_int() {
+                // exact, as an `int64` column holds them (`_min`/`_max` work on floats)
+                let best = present()
+                    .filter_map(|v| v.cmp_num())
+                    .reduce(|a, b| {
+                        let ord = cmp_num(b, a);
+                        let better = if agg.kind == AggKind::Min {
+                            ord == std::cmp::Ordering::Less
+                        } else {
+                            ord == std::cmp::Ordering::Greater
+                        };
+                        if better { b } else { a }
+                    });
+                match best {
+                    Some(Num::Int(i)) => Value::Int(i),
+                    Some(Num::Float(f)) => Value::num(f),
+                    None => Value::Null,
+                }
+            } else if present().all(|v| v.cmp_num().is_some()) {
                 stat(if agg.kind == AggKind::Min {
                     STAT_MIN
                 } else {
@@ -274,7 +297,8 @@ fn text_mode<'a>(values: impl Iterator<Item = &'a Value>) -> Value {
     for v in values {
         // `1`, `1.0` and `"1"` are one value
         let key = match v.cmp_num() {
-            Some(n) => Value::num(n).exact_text().into_owned(),
+            Some(Num::Int(i)) => i.to_string().into_bytes(),
+            Some(Num::Float(n)) => Value::num(n).exact_text().into_owned(),
             None => v.exact_text().into_owned(),
         };
         counts.entry(key).or_insert((0, v)).0 += 1;
@@ -473,5 +497,19 @@ mod tests {
                 assert_eq!(texts(&g, "mode_v"), ["9"], "rows in the order {perm:?}");
             }
         }
+    }
+
+    #[test]
+    fn exact_int64_aggregates() {
+        const P53: i64 = 1 << 53;
+        let mut df = new("k,id:int").unwrap();
+        for v in [P53, P53 + 1, P53 + 1, P53 - 1] {
+            df.push_row(vec![Value::input("a"), Value::input(v.to_string())]);
+        }
+        let g = group(&df, "k", "min(id), max(id), mode(id) as m, count_distinct(id) as d").unwrap();
+        assert_eq!(texts(&g, "min_id"), [(P53 - 1).to_string()]);
+        assert_eq!(texts(&g, "max_id"), [(P53 + 1).to_string()]);
+        assert_eq!(texts(&g, "m"), [(P53 + 1).to_string()]);
+        assert_eq!(texts(&g, "d"), ["3"]);
     }
 }
