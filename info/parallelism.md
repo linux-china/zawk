@@ -186,7 +186,7 @@ something else in parallel mode, ordered or not:
 
 * Record counters in the main loop: each worker counts its own records, so
   `NR % 1000000 == 0` or `NR == 1` match per worker (`W301`; a run with
-  `--keep-order` prints it as a warning).
+  `-p` prints it as a warning).
 * Range patterns (`/BEGIN/, /END/`): each worker keeps its own range state
   (`W304`). With `--keep-order` such a program runs serially, with a warning.
 * State carried from one record to the next that decides or makes output,

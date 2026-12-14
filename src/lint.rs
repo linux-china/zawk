@@ -134,12 +134,12 @@ pub fn lint(sources: &[Source], opts: &Options) -> (usize, usize, String) {
     (errors, warnings, report(errors, warnings, &items))
 }
 
-/// The warnings a run in parallel `mode` prints to stderr before it starts: the variables
-/// (`W302`) and array elements (`W303`) that END sees merged over the workers. When available,
+/// The warnings a run in parallel `mode` prints to stderr before it starts: the record counters
+/// read in the main loop (`W301`, which count per worker), the variables (`W302`) and array
+/// elements (`W303`) that END sees merged over the workers, and the per-worker state of W304 to W307. When available,
 /// `global_types` lets the warnings state the merge for each slot type. A program that does not
 /// parse gets no warning here (the run reports its error).
-/// With `keep_order` (`--keep-order`, which promises the output of a serial run) the record
-/// counters read in the main loop (`W301`) are reported too.
+/// `keep_order` (`--keep-order`) only names the flag in the warnings.
 pub fn parallel_warnings(
     sources: &[Source],
     mode: Parallel,
@@ -172,8 +172,10 @@ pub fn parallel_warnings(
     let mut diags: Vec<Diagnostic> = check_ast(text, &program, &opts)
         .into_iter()
         .filter(|d| {
-            matches!(d.code, "W302" | "W303" | "W304" | "W305" | "W306" | "W307")
-                || (keep_order && d.code == "W301")
+            matches!(
+                d.code,
+                "W301" | "W302" | "W303" | "W304" | "W305" | "W306" | "W307"
+            )
         })
         .collect();
     diags.sort_by_key(|d| d.loc.map_or((usize::MAX, 0), |l| (l.line, l.col)));
@@ -3779,7 +3781,7 @@ mod tests {
         // Values collected per worker in PREPARE are the documented fix.
         let fixed = "{ max = max > $1 ? max : $1 } PREPARE { m[PID] = max } END { for (p in m) print m[p] }";
         assert!(codes(&run_with(fixed, &pr)).is_empty());
-        // A run with `-p` prints the W302/W303 warnings (not W301) to stderr, with their place.
+        // A run with `-p` prints the W301/W302 warnings to stderr, with their place.
         let src = Source {
             text: prog.to_string(),
             ..Source::default()
@@ -3790,11 +3792,12 @@ mod tests {
             false,
             &HashMap::new(),
         );
-        assert_eq!(w.len(), 1);
+        assert_eq!(w.len(), 2);
+        assert!(w[0].contains(": W301 "), "{}", w[0]);
         assert!(
-            w[0].starts_with("zawk: warning: -p r: line 2, column 3: W302 "),
+            w[1].starts_with("zawk: warning: -p r: line 2, column 3: W302 "),
             "{}",
-            w[0]
+            w[1]
         );
         assert!(
             parallel_warnings(
@@ -3958,7 +3961,7 @@ mod tests {
             codes(&run_with("$1 > m { m = $1; print } END { print m }", &pr)),
             ["W302"]
         );
-        // A run prints W304/W305; with `--keep-order` W301 too.
+        // A run prints W301 and W304/W305, named after the flag that asked for parallelism.
         let src = |t: &str| Source {
             text: t.to_string(),
             ..Source::default()
@@ -3975,14 +3978,23 @@ mod tests {
             "{}",
             w[0]
         );
+        for (prog, mode, flag) in [
+            ("NR % 10 == 0", Parallel::Record, "-p r"),
+            ("NR == 5 { print }", Parallel::File, "-p f"),
+            ("FNR == 1", Parallel::Record, "-p r"),
+        ] {
+            let w = parallel_warnings(&[src(prog)], mode, false, &HashMap::new());
+            assert_eq!(w.len(), 1, "{}", prog);
+            assert!(
+                w[0].starts_with(&format!("zawk: warning: {}: line 1, column 1: W301 ", flag)),
+                "{}",
+                w[0]
+            );
+        }
+        // `FNR` counts the records of one file, which a worker reads whole with `-p f`.
         assert!(
-            parallel_warnings(
-                &[src("NR % 10 == 0")],
-                Parallel::Record,
-                false,
-                &HashMap::new(),
-            )
-            .is_empty()
+            parallel_warnings(&[src("FNR == 1")], Parallel::File, false, &HashMap::new())
+                .is_empty()
         );
         let w = parallel_warnings(
             &[src("NR % 10 == 0")],
