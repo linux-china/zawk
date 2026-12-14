@@ -20,6 +20,8 @@
 //!   - **per record**: mentioned in a single action only, whose first top-level statement that
 //!     mentions it assigns it without reading it (`x = e`, `n = split(s, parts)`,
 //!     `for (i = 1; ...)`, `for (k in a)`); it is not mentioned in BEGIN, END, functions or `-v`.
+//!     A loop `for (k in a)` or `for (i in a..b)` assigns its variable only when its body runs,
+//!     so the action may read it after the loop only when the loop surely runs (`1..=3`).
 //!
 //!   Globals the main loop only reads (set in BEGIN or with `-v`) are copied to the workers.
 //! * The main loop does not read `NR`, `FNR`, `FILENAME` or `PID`, which count per worker, nor
@@ -252,9 +254,20 @@ fn check<'a>(prog: &ast::Prog<'a, 'a, &'a str>, given: &[&str]) -> bool {
         if i == usize::MAX {
             return false;
         }
-        match bodies[i].iter().find(|s| stmt_mentions(s, name)) {
-            Some(s) if defines_first(s, name) => {}
-            _ => return false,
+        let body = &bodies[i];
+        let Some(at) = body.iter().position(|s| stmt_mentions(s, name)) else {
+            return false;
+        };
+        let s = body[at];
+        if defines_first(s, name) {
+            continue;
+        }
+        // A loop over `name` sets it only when its body runs: an empty `for (k in a)` keeps the
+        // value of an earlier record, which another worker never saw. Reading it after the loop
+        // is safe only when the loop surely runs at least once.
+        let read_after = body[at + 1..].iter().any(|s| stmt_mentions(s, name));
+        if !defines_in_body(s, name) || (read_after && !runs_at_least_once(s)) {
+            return false;
         }
     }
     !main.calls.contains("match") || match_state_safe(prog)
@@ -866,10 +879,43 @@ fn defines_first(s: &S, x: &str) -> bool {
         }
         Stmt::Expr(e) => split_into_x(e),
         Stmt::For(Some(init), ..) => defines_first(init, x),
+        // `for (k in a)` and `for (i in a..b)` assign their variable only when the body runs:
+        // see `defines_in_body`.
+        _ => false,
+    }
+}
+
+/// Whether `s` is a loop over `x` (`for (x in a)`, `for (x in a..b)`) that assigns `x` before
+/// each run of its body. Nothing is assigned when the loop does not run at all.
+fn defines_in_body(s: &S, x: &str) -> bool {
+    match s {
         Stmt::ForEach(v, arr, _) => *v == x && !expr_mentions(arr, x),
         Stmt::ForRange(v, from, to, _, _) => {
             *v == x && !expr_mentions(from, x) && !expr_mentions(to, x)
         }
+        _ => false,
+    }
+}
+
+/// Whether the loop `s` surely runs its body at least once: `for (i in a..b)` with literal
+/// bounds `a <= b` (`a < b` for `..`). An array walk may always meet an empty array.
+fn runs_at_least_once(s: &S) -> bool {
+    let lit = |e: &E| match e {
+        Expr::ILit(n) => Some(*n),
+        Expr::FLit(n) if n.is_finite() => Some(n.trunc() as i64),
+        _ => None,
+    };
+    match s {
+        Stmt::ForRange(_, from, to, inclusive, _) => match (lit(from), lit(to)) {
+            (Some(a), Some(b)) => {
+                if *inclusive {
+                    a <= b
+                } else {
+                    a < b
+                }
+            }
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -1264,6 +1310,11 @@ mod tests {
             "{ gsub(/a/, \"b\"); n += length($0) } END { print n }",
             "NF > 3 { if ($1 == \"x\") next; s += index($2, \"a\") } END { print s }",
             "{ s += 1.0 }\nEND { printf \"%.2f\\n\", s }",
+            // A loop variable used only in the body, or after a loop that surely runs.
+            "{ split($1, a); for (k in a) s += k == 1 } END { print s + 0 }",
+            "{ for (i in 1..NF) s += length($i) } END { print s }",
+            "{ for (i in 1..=3) {}; if (i == 3) c++ } END { print c + 0 }",
+            "{ for (i in 0..2.5) {}; if (i == 1) c++ } END { print c + 0 }",
             // The order is set on every path before the walk.
             "{ n[$4]++ } END { if (1) PROCINFO[\"sorted_in\"] = \"@ind_str_asc\"; else PROCINFO[\"sorted_in\"] = \"@ind_num_asc\"; for (k in n) print k }",
             "BEGIN { PROCINFO[\"sorted_in\"] = \"@ind_str_asc\" } { n[$4]++ } END { for (k in n) print k; for (k in n) print k }",
@@ -1383,6 +1434,12 @@ mod tests {
             "{ s += length(rand()) } END { print s }",
             "function g(x) { return x * 2 } { s += length(g($1)) } END { print s }",
             "/a/,/b/ { n++ } END { print n }",
+            // A loop that may not run keeps the loop variable of an earlier record.
+            "{ split(($1 == 1 ? \"a\" : \"\"), a); for (k in a) {}; if (k == 1) c++ } END { print c + 0 }",
+            "{ split($1, a); for (k in a) n++; c += k == 1 } END { print c + 0 }",
+            "{ for (i in 1..$1) {}; if (i == 1) c++ } END { print c + 0 }",
+            "{ for (i in 1..1) {}; if (i == 0) c++ } END { print c + 0 }",
+            "{ for (i in 3..=1) {}; c += i == 3 } END { print c + 0 }",
             // Sums of fractions depend on the order of the additions.
             "{ s += $3 } END { print s }",
             "{ a[$2] += $3 } END { for (k in a) print k, a[k] }",
