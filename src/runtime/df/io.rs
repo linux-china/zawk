@@ -278,20 +278,24 @@ fn read_delimited(
     if tsv {
         let mut reader = BufReader::new(input);
         let mut line = Vec::new();
+        // The field count of the first record (the header, or the first row without one).
+        let mut width = None;
         loop {
             line.clear();
             if reader.read_until(b'\n', &mut line).map_err(|e| e.to_string())? == 0 {
                 break;
             }
             let line = trim_eol(&line);
-            if line.is_empty() {
-                // a blank line is no record, as for CSV
+            // A blank line is no record, as for CSV, unless the table has one column: TSV has no
+            // quotes, so a blank line is how a lone empty string is written there.
+            if line.is_empty() && width != Some(1) {
                 continue;
             }
-            let fields = line
+            let fields: Vec<Value> = line
                 .split(|b| *b == b'\t')
                 .map(tsv_field)
                 .collect();
+            width.get_or_insert(fields.len());
             if !row(fields, sink) {
                 break;
             }
@@ -459,7 +463,13 @@ fn csv_rows(df: &DataFrame) -> Vec<u8> {
             if i > 0 {
                 out.push(b',');
             }
-            csv_field(&cell_text(&c.get(r), false), &mut out);
+            let text = cell_text(&c.get(r), false);
+            if text.is_empty() && df.columns.len() == 1 {
+                // a lone empty field would make a blank line, which readers skip
+                out.extend_from_slice(b"\"\"");
+            } else {
+                csv_field(&text, &mut out);
+            }
         }
         out.push(b'\n');
     }
@@ -804,6 +814,22 @@ mod tests {
         let path = tmp("dup.csv", b"a,a\n1,2\n");
         let df = read(&path, "", "").unwrap();
         assert_eq!(df.names(), ["a", "a_1"]);
+    }
+
+    #[test]
+    fn read_tsv_one_column_blank_lines() {
+        // one column: a blank line is an empty string; leading blank lines of a file without a
+        // header are skipped, as the width is not known yet
+        // (a blank line before the end is a row too: every line of TSV is a record)
+        let path = tmp("one.tsv", b"name\n\nabc\n\n");
+        let df = read(&path, "", "").unwrap();
+        assert_eq!(df.nrows, 3);
+        assert_eq!(&*df.columns[0].get(1).text(false), b"abc");
+        assert_eq!(&*df.columns[0].get(2).text(false), b"");
+        let path = tmp("one_nh.tsv", b"\nx\n\ny\n");
+        let df = read(&path, "", "header=0").unwrap();
+        assert_eq!(df.nrows, 3);
+        assert_eq!(&*df.columns[0].get(2).text(false), b"y");
     }
 
     #[test]

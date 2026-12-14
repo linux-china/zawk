@@ -175,6 +175,81 @@ fn null_text_round_trips() {
 }
 
 #[test]
+fn single_column_empty_strings_round_trip() {
+    // With one column an empty string has no separator to show: CSV and Markdown write it as
+    // `""`, and the TSV reader keeps blank lines of a one-column table, so no row is lost or
+    // moved, whether the empty strings come first, in the middle, last or in a run.
+    let dir = data_dir();
+    let prog = r#"BEGIN {
+        d = df_new("name")
+        df_append(d, ""); df_append(d, "a"); df_append(d, ""); df_append(d, "")
+        df_append(d, "b"); df_append(d, "")
+        n = split("csv tsv md", exts, " ")
+        for (i = 1; i <= n; i++) {
+          df_write(d, "one." exts[i])
+          back = df_read("one." exts[i])
+          s = ""
+          for (k = 1; k <= df_nrow(back); k++) s = s "[" df_get(back, k, "name") "]"
+          print exts[i], df_nrow(back), s
+        }
+      }"#;
+    let out = run(dir.path(), &[prog]);
+    assert_eq!(
+        out,
+        "csv 6 [][a][][][b][]\ntsv 6 [][a][][][b][]\nmd 6 [][a][][][b][]\n"
+    );
+    assert_eq!(
+        fs::read_to_string(path(dir.path(), "one.csv")).unwrap(),
+        "name\n\"\"\na\n\"\"\n\"\"\nb\n\"\"\n"
+    );
+    assert_eq!(
+        fs::read_to_string(path(dir.path(), "one.tsv")).unwrap(),
+        "name\n\na\n\n\nb\n\n"
+    );
+    // A blank line in a table of more columns is still no record; more columns never write one.
+    fs::write(path(dir.path(), "two.tsv"), "a\tb\n\n1\t2\n\n").unwrap();
+    let out = run(
+        dir.path(),
+        &[r#"BEGIN {
+               print df_nrow(df_read("two.tsv"))
+               d = df_new("a,b"); df_append(d, "", ""); df_write(d, "two.csv")
+               print df_nrow(df_read("two.csv"))
+             }"#],
+    );
+    assert_eq!(out, "1\n1\n");
+    assert_eq!(fs::read_to_string(path(dir.path(), "two.csv")).unwrap(), "a,b\n,\n");
+}
+
+#[test]
+fn single_column_empty_string_and_null() {
+    // `--null`: the TSV file keeps an empty string (a blank line) apart from a null (`\N`), and
+    // no row is lost in TSV or CSV. (`df_read` reads an empty cell as a null in either.)
+    let dir = data_dir();
+    let out = run(
+        dir.path(),
+        &[
+            "--null",
+            "NA",
+            r#"BEGIN {
+                 d = df_new("v")
+                 df_append(d, ""); df_append(d, "NA"); df_append(d, ""); df_append(d, "x")
+                 n = split("tsv csv", exts, " ")
+                 for (i = 1; i <= n; i++) {
+                   df_write(d, "v." exts[i])
+                   back = df_read("v." exts[i])
+                   print exts[i], df_nrow(back), df_get(back, 2, "v"), df_get(back, 4, "v")
+                 }
+               }"#,
+        ],
+    );
+    assert_eq!(out, "tsv 4 NA x\ncsv 4 NA x\n");
+    assert_eq!(
+        fs::read_to_string(path(dir.path(), "v.tsv")).unwrap(),
+        "v\n\n\\N\n\nx\n"
+    );
+}
+
+#[test]
 fn strnum_comparisons_and_params() {
     let dir = data_dir();
     // "10" > 9 numerically, as `$5 > 9` compares a field

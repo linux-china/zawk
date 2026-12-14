@@ -219,7 +219,10 @@ fn first_table_csv(text: &str) -> Option<String> {
             if i > 0 {
                 csv.push(',');
             }
-            if value.contains([',', '"', '\r', '\n']) {
+            if value.is_empty() && row.len() == 1 {
+                // a lone empty cell would make a blank line, which the CSV reader skips
+                csv.push_str("\"\"");
+            } else if value.contains([',', '"', '\r', '\n']) {
                 csv.push('"');
                 csv.push_str(&value.replace('"', "\"\""));
                 csv.push('"');
@@ -248,6 +251,15 @@ mod tests {
             first_table_csv(text).unwrap(),
             "actor_id,first_name,note\n1.0,PENELOPE,\"a, \"\"b\"\"\"\n2.0,NICK,x | y\n"
         );
+    }
+
+    #[test]
+    fn lone_empty_cell_is_quoted() {
+        // a blank CSV line would be skipped: a one-column row with an empty cell is `""`
+        let text = "| name |\n|---|\n|  |\n| a |\n|  |\n";
+        assert_eq!(first_table_csv(text).unwrap(), "name\n\"\"\na\n\"\"\n");
+        let text = "| a | b |\n|---|---|\n|  |  |\n";
+        assert_eq!(first_table_csv(text).unwrap(), "a,b\n,\n");
     }
 
     #[test]
