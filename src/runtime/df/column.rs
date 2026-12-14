@@ -418,8 +418,9 @@ impl Column {
 
     /// Appends a value, widening the kind of an undeclared column if needed (int to double, and
     /// anything else to string), and converting it to the type of a declared one (a value that
-    /// is not of that type is null).
-    pub(crate) fn push(&mut self, v: Value) {
+    /// is not of that type is null). False when `v` was such a value, neither missing nor
+    /// convertible to the declared type (`"x"` for an `int` column).
+    pub(crate) fn push(&mut self, v: Value) -> bool {
         if !self.fits(&v) {
             let to = match (self.kind(), &v) {
                 (Kind::Int, Value::Float(_)) => Kind::Float,
@@ -427,10 +428,12 @@ impl Column {
             };
             self.promote(to);
         }
-        self.push_converted(v);
+        self.push_converted(v)
     }
 
-    fn push_converted(&mut self, v: Value) {
+    /// Appends `v` converted to the kind of the column: false when it is not missing but cannot
+    /// be converted, and so is stored as null.
+    fn push_converted(&mut self, v: Value) -> bool {
         if v.is_null() {
             match &mut self.data {
                 ColData::Int(d) => d.push(0),
@@ -439,7 +442,7 @@ impl Column {
                 ColData::Str(d) => d.push(Box::default()),
             }
             self.push_null_flag(true);
-            return;
+            return true;
         }
         let ok = match &mut self.data {
             ColData::Int(d) => match to_int(&v) {
@@ -481,6 +484,7 @@ impl Column {
             }
         };
         self.push_null_flag(!ok);
+        ok || v.is_missing()
     }
 
     /// The rows `idx` of the column, in that order.

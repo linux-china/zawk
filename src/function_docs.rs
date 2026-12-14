@@ -1884,7 +1884,7 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "df_append",
         DATAFRAME,
         "df_append(d: str, values: any...) -> int",
-        "Append a row (missing values are null, extra ones add columns cN); returns the number of rows. Collects rows in the main loop.",
+        "Append a row (missing values are null, extra ones add columns cN); returns the number of rows. A value not of a declared column's type is stored as null with a warning (ERRNO is set). Collects rows in the main loop.",
         "df_append(d, $FI[\"city\"], $FI[\"amount\"])",
     ),
     d(
@@ -1919,7 +1919,7 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "df_mutate",
         DATAFRAME,
         "df_mutate(d: str, assignments: str, params: any...) -> str",
-        "Add or replace columns: `x = a * 2, y = upper(name)`; an assignment may use the columns assigned before it; `$2 = ...` replaces the 2nd column.",
+        "Add or replace columns: `x = a * 2, y = upper(name)`; an assignment may use the columns assigned before it; `$2 = ...` replaces the 2nd column. Arithmetic on a missing value is null, as in SQL (use `coalesce(x, 0)` for 0).",
         "df_mutate(d, \"total = price * qty\")",
     ),
     d(

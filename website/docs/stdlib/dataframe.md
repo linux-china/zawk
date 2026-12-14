@@ -50,7 +50,7 @@ df_free(d)                     # optional: tables are released at exit
 |---|---|
 | `df_read(path[, format[, options]])` | Load a file or URL: csv, tsv, json, jsonl, parquet, avro, xlsx (`book.xlsx#Sheet2`), markdown, `sqlite://app.db#table`, `mysql://`, `postgres://`, `http(s)://`, `s3://`, compressed files. The format comes from the extension (or the content) unless given. |
 | `df_new("name,age:int,city")` | An empty table with these columns; `:TYPE` declares a type, as the header suffixes of `-o parquet` do. |
-| `df_append(d, v1, v2, ...)` | Append a row; returns the row count. |
+| `df_append(d, v1, v2, ...)` | Append a row; returns the row count. A value that is not of the type of a declared column (`"x"` for `id:int`, `2.5` for an `int`) is stored as null, with a warning naming the column (once per column; repeats are counted at exit) and `ERRNO` set, as `-o parquet` reports its invalid values. An empty value is null without a warning. |
 | `df_append_record(d)` | Append the fields `$1..$NF` of the current record. An empty table first takes the column names of the header (`FI`, with `-H`), or uses the record as its header without `-H` (so with several input files, the header line of the second file is appended as a row, as in plain awk). |
 | `df_from_array(arr[, "key,value"])` | A two-column table of the keys and values of an array, sorted by key (the two names must differ). |
 
@@ -122,6 +122,21 @@ subset of awk:
 Comparisons follow awk's rules: a column read from text compares numerically when both sides look
 like numbers (`age > 30`), and as a string otherwise (`city == "Paris"`); an empty value is `""`
 (`"" < 1` is true, as in awk). Regexes use zawk's regex dialect.
+
+**Missing values in expressions.** A missing value (null, `""`, the `--null` text: the values the
+aggregates skip) makes arithmetic **null**, as in SQL: the operators `+ - * / % ^` and unary
+`-`/`+`, and the numeric functions `int abs round floor ceil sqrt exp log number`. So
+`df_mutate(d, "z = s * 2")` leaves `z` null where `s` is missing, and `mean(z)` skips that row as
+`mean(s)` does, instead of counting a 0. Everywhere else a missing value is the empty string, as
+an empty field is in awk: comparisons (`s < 1` is true for it, `s == 0` is false), concatenation,
+the string functions, `!`, `&&`, `||` and `?:`. Test it with `is_null(s)`, or give it a value with
+`coalesce(s, 0)`:
+
+```awk
+d = df_new("id:int,s:float"); df_append(d, 2, ""); df_append(d, 3, 4)
+df_mutate(d, "z = s * 2, z0 = coalesce(s, 0) * 2")   # z: null, 8; z0: 0, 8
+df_filter(d, "!is_null(s) && s < 5")                 # only the row 3, 4
+```
 
 **Parameters** pass awk values into an expression without building its text: name/value pairs
 after the expression, referenced as `@name`. Never concatenate values into an expression (it is

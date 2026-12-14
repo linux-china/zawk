@@ -277,8 +277,9 @@ impl DataFrame {
         }
     }
 
-    /// Appends a row: missing values are null, and extra values add columns `cN`.
-    pub(crate) fn push_row(&mut self, mut values: Vec<Value>) {
+    /// Appends a row: missing values are null, and extra values add columns `cN`. Returns the
+    /// columns whose value could not be converted to their declared type (stored as null).
+    pub(crate) fn push_row(&mut self, mut values: Vec<Value>) -> Vec<usize> {
         while self.columns.len() < values.len() {
             // (`cN` may be taken: `df_new("c2")`)
             let name = self.unique_name(&format!("c{}", self.columns.len() + 1));
@@ -289,10 +290,32 @@ impl DataFrame {
             self.columns.push(Arc::new(col));
         }
         values.resize(self.columns.len(), Value::Null);
-        for (col, v) in self.columns.iter_mut().zip(values) {
-            Arc::make_mut(col).push(v);
+        let mut invalid = Vec::new();
+        for (i, (col, v)) in self.columns.iter_mut().zip(values).enumerate() {
+            if !Arc::make_mut(col).push(v) {
+                invalid.push(i);
+            }
         }
         self.nrows += 1;
+        invalid
+    }
+
+    /// Warns (and sets `ERRNO`) about the columns `invalid` of a row `func` appended, whose values
+    /// could not be converted to their declared type and are null. The message names the column
+    /// and not the value, so a column with many invalid values is shown once and the repeats are
+    /// counted in the summary at exit, as the Parquet and Avro writers count theirs.
+    fn warn_invalid(&self, func: &str, invalid: &[usize]) {
+        for &i in invalid {
+            let col = &self.columns[i];
+            crate::runtime::stdlib_warning(
+                func,
+                format_args!(
+                    "column {:?} ({}): a value that is not of the type was stored as null",
+                    col.name,
+                    col.type_name()
+                ),
+            );
+        }
     }
 }
 
@@ -447,7 +470,8 @@ fn dispatch(core: &mut crate::interp::Core, op: DfOp, args: &[Vec<u8>]) -> std::
                 .map(|a| Value::input(a.clone()))
                 .collect();
             Ok(Out::Int(with_mut(arg(args, 0), |df| {
-                df.push_row(values);
+                let invalid = df.push_row(values);
+                df.warn_invalid(op.func_name(), &invalid);
                 df.nrows as Int
             })?))
         }
@@ -503,7 +527,8 @@ fn dispatch(core: &mut crate::interp::Core, op: DfOp, args: &[Vec<u8>]) -> std::
                         df.add_column(Column::new(name, decl.map(|d| d.to_ascii_lowercase())));
                     }
                 }
-                df.push_row(fields);
+                let invalid = df.push_row(fields);
+                df.warn_invalid(op.func_name(), &invalid);
                 Ok(df.nrows as Int)
             })??))
         }

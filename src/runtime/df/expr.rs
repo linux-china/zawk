@@ -13,6 +13,14 @@
 //! * functions: `length substr index tolower toupper lower upper trim ltrim rtrim int abs round
 //!   floor ceil sqrt exp log starts_with ends_with contains is_null coalesce min max number string`.
 //!
+//! Nulls: a missing value (a null, an empty string or the `--null` text, which the aggregates
+//! skip) makes the arithmetic operators (`+ - * / % ^`, unary `-`/`+`) and the numeric functions
+//! (`int abs round floor ceil sqrt exp log number`) null, as in SQL: `df_mutate(d, "z = s * 2")`
+//! leaves `z` null where `s` is, so `mean(z)` skips that row as `mean(s)` does. Elsewhere a
+//! missing value is the empty string, as an empty field is in awk: comparisons (`s < 1` is true),
+//! concatenation, the string functions and `!`. Test it with `is_null`, or replace it with
+//! `coalesce(s, 0)`.
+//!
 //! Comparisons follow awk's strnum rules (see `column::awk_cmp`), regexes use zawk's regex
 //! dialect, and the string functions call the runtime functions behind the awk builtins, so an
 //! expression computes what the same awk expression computes on the fields of a record.
@@ -727,10 +735,12 @@ impl Expr {
             }
             Expr::Not(e) => bool_val(!e.eval(df, row, ctx)?.truthy()),
             Expr::Neg(e) => match e.eval(df, row, ctx)? {
+                v if v.is_missing() => Value::Null,
                 Value::Int(i) if i != Int::MIN => Value::Int(-i),
                 v => Value::num(-v.to_num()),
             },
             Expr::Pos(e) => match e.eval(df, row, ctx)? {
+                v if v.is_missing() => Value::Null,
                 v @ (Value::Int(_) | Value::Float(_)) => v,
                 v => Value::num(v.to_num()),
             },
@@ -794,6 +804,13 @@ fn binop(op: BinOp, l: &Value, r: &Value) -> Res<Value> {
             s.extend_from_slice(&r.text(false));
             Value::str(s)
         }
+        // Arithmetic on a missing value is null, as in SQL, so that a derived column keeps
+        // the rows the aggregates skip instead of turning them into zeros.
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow
+            if l.is_missing() || r.is_missing() =>
+        {
+            Value::Null
+        }
         BinOp::Add | BinOp::Sub | BinOp::Mul => {
             if let (Value::Int(x), Value::Int(y)) = (l, r) {
                 let exact = match op {
@@ -833,6 +850,11 @@ fn binop(op: BinOp, l: &Value, r: &Value) -> Res<Value> {
 /// A call of the scalar function `name` (checked by `bind`).
 fn call(name: &str, args: &[Value]) -> Value {
     let num = |i: usize| args[i].to_num();
+    // The numeric functions of a missing value are null, as the arithmetic operators are.
+    const NUMERIC: &[&str] = &["int", "abs", "round", "floor", "ceil", "sqrt", "exp", "log", "number"];
+    if NUMERIC.contains(&name) && args.iter().any(Value::is_missing) {
+        return Value::Null;
+    }
     match name {
         "length" => Value::Int(str_of(&args[0]).len() as Int),
         // The awk builtin: arguments converted to `Int` as awk converts them (truncated, like
@@ -975,14 +997,35 @@ mod tests {
 
     #[test]
     fn operators() {
-        assert_eq!(eval_all("age * 2 + 1"), ["21", "19", "1"]);
+        assert_eq!(eval_all("age * 2 + 1"), ["21", "19", ""]);
         assert_eq!(eval_all("name \"-\" age"), ["Ann-10", "Bob-9", "-"]);
         assert_eq!(eval_all("name ~ /^A/ ? 'a' : 'b'"), ["a", "b", "b"]);
         assert_eq!(eval_all("name in ('Bob', 'Cy')"), ["0", "1", "0"]);
         assert_eq!(eval_all("-2 ^ 2"), ["-4", "-4", "-4"]);
         assert_eq!(eval_all("!is_null(name) && length(name) == 3"), ["1", "1", "0"]);
         assert_eq!(eval_all("upper(substr(name, 2))"), ["NN", "OB", ""]);
-        assert_eq!(eval_all("$2 + 0"), ["10", "9", "0"]);
+        assert_eq!(eval_all("$2 + 0"), ["10", "9", ""]);
+    }
+
+    #[test]
+    fn null_propagation() {
+        let df = frame();
+        let null = |src: &str| {
+            let mut e = Parser::new(src).unwrap().parse_all().unwrap();
+            e.bind(&df, &HashMap::new()).unwrap();
+            let mut ctx = EvalCtx::default();
+            (0..df.nrows).map(|i| e.eval(&df, i, &mut ctx).unwrap().is_null()).collect::<Vec<_>>()
+        };
+        for src in ["age * 2", "-age", "+age", "1 - age", "age / 1", "age % 2", "2 ^ age", "abs(age)", "round(age, 1)", "number(age)"] {
+            assert_eq!(null(src), [false, false, true], "{}", src);
+        }
+        // not arithmetic: awk's empty string
+        assert_eq!(eval_all("coalesce(age, 0) * 2"), ["20", "18", "0"]);
+        assert_eq!(eval_all("age \"!\""), ["10!", "9!", "!"]);
+        assert_eq!(eval_all("is_null(age * 2)"), ["0", "0", "1"]);
+        assert_eq!(eval_all("length(age)"), ["2", "1", "0"]);
+        // a null divisor is null, not a division by zero
+        assert_eq!(null("age / ''"), [true; 3]);
     }
 
     #[test]

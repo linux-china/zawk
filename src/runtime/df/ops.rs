@@ -503,7 +503,7 @@ mod tests {
         let df = people();
         let m = mutate(&df, "y = age * 2, z = y + 1, name = upper(name)", &HashMap::new())
             .unwrap();
-        assert_eq!(col_text(&m, "z"), ["85", "19", "21", "1"]);
+        assert_eq!(col_text(&m, "z"), ["85", "19", "21", ""]);
         assert_eq!(col_text(&m, "name"), ["ANN", "BOB", "CY", "DEE"]);
         // `$N = ...` / `N = ...` replace the Nth column, keeping its name
         let ncols = df.columns.len();

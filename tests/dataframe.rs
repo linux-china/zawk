@@ -301,6 +301,29 @@ fn declared_int_column_does_not_truncate() {
 }
 
 #[test]
+fn nulls_propagate_and_invalid_values_warn() {
+    // A value that is not of a declared type is null, with a warning and ERRNO, as `-o parquet`
+    // reports its invalid values; arithmetic on a null is null, so aggregates of a derived
+    // column skip the row as they skip it in the source column.
+    let dir = data_dir();
+    let (out, err) = run_in(
+        dir.path(),
+        &[r#"BEGIN {
+               d = df_new("id:int,s:float")
+               ERRNO = ""; df_append(d, "x", ""); print (ERRNO ~ /column "id" \(int\)/)
+               ERRNO = ""; df_append(d, 2, 3); print (ERRNO == "")
+               m = df_mutate(d, "z = s * 2, w = id + 1, c = coalesce(s, 0) * 2")
+               print df_get(m, 1, "z") "|" df_get(m, 1, "w") "|" df_get(m, 1, "c")
+               g = df_group(m, "", "sum(s) as t, mean(id) as mi, mean(z) as mz, count(z) as cz")
+               print df_get(g, 1, "t"), df_get(g, 1, "mi"), df_get(g, 1, "mz"), df_get(g, 1, "cz")
+             }"#],
+    );
+    assert_eq!(out, "1\n1\n||0\n3 2 6 1\n");
+    assert_eq!(err.matches("df_append: column \"id\" (int)").count(), 1, "{}", err);
+    assert!(!err.contains("column \"s\""), "{}", err);
+}
+
+#[test]
 fn join_select_mutate() {
     let dir = data_dir();
     let out = run(
