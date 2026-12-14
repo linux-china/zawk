@@ -1,5 +1,6 @@
 # Unreleased
 
+* Fix `figlet` slowing down on long data-driven input (4000 characters took 4.5 s, 100,000 hung for minutes) and re-parsing its font on every call: the font is parsed once, and a text longer than 1024 characters is returned unchanged with a warning (ERRNO is set), as other functions with large results are limited
 * **Behavior change**: a string that cannot be a strnum (a string constant, a concatenation, the result of a string function such as `substr` or `sprintf`, or a variable or array element holding one) is true in a condition (`if`, `while`, `for`, `!`, `&&`, `||`, `?:`, patterns) whenever it is not empty, as in POSIX awk and gawk: `if ("0")`, `if ($1 "")` for a field `0`, and `x = " 0 "; if (x)` are true, and `!"0"` is `0`. It was false when the string looked like a zero. Strnums (fields, `getline`, `split`, `-v`, ...) that look like a zero are still false, and `??`/`??=` still treat any string that looks like a zero as empty
 
 # Version 0.8.1 (2026-12-10)

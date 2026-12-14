@@ -148,3 +148,6 @@ mkpass(12)                   # random 12-char password
 ```shell
 $ zawk 'BEGIN { print figlet("zawk") }'
 ```
+
+`figlet(s)` renders `s` as a one-line ASCII art banner, about 6 times as wide as `s`. A text longer than 1024
+characters is returned unchanged with a warning (ERRNO is set, `try ... else` catches it).

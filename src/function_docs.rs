@@ -601,7 +601,7 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "figlet",
         TEXT,
         "figlet(s: str) -> str",
-        "ASCII art banner of s (ASCII characters only).",
+        "ASCII art banner of s (ASCII characters only); s longer than 1024 characters is returned unchanged with a warning.",
         r#"figlet("zawk")"#,
     ),
     // Escape

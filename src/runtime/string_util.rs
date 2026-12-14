@@ -1039,13 +1039,32 @@ pub fn generate_password(len: i64) -> Result<String> {
     }))
 }
 
+/// Longest text (in characters) `figlet` renders: the banner is one line about 6 times as wide
+/// as the text and rendering it takes time quadratic in its length (4000 characters took 4.5 s).
+pub(crate) const MAX_FIGLET_LEN: usize = 1024;
+
+/// The standard font, parsed once rather than on every call.
+static FIGLET_STANDARD: LazyLock<Option<figlet_rs::FIGlet>> =
+    LazyLock::new(|| figlet_rs::FIGlet::standard().ok());
+
+/// ASCII art banner of `text` in the standard font. A text longer than [`MAX_FIGLET_LEN`]
+/// characters is returned unchanged with a warning (ERRNO is set), as is a text the font
+/// cannot render.
 pub fn figlet(text: &str) -> String {
-    use figlet_rs::FIGlet;
-    let standard_font = FIGlet::standard().unwrap();
-    if let Some(figure) = standard_font.convert(text) {
-        figure.to_string()
-    } else {
-        text.to_string()
+    let len = text.chars().count();
+    if len > MAX_FIGLET_LEN {
+        stdlib_warning(
+            "figlet",
+            format!(
+                "text of {} characters is too long (maximum {}), returned unchanged",
+                len, MAX_FIGLET_LEN
+            ),
+        );
+        return text.to_string();
+    }
+    match FIGLET_STANDARD.as_ref().and_then(|font| font.convert(text)) {
+        Some(figure) => figure.to_string(),
+        None => text.to_string(),
     }
 }
 
@@ -1692,7 +1711,17 @@ mod tests {
 
     #[test]
     fn test_figlet() {
-        println!("{}", figlet("Hello").trim_matches('\n'));
+        let banner = figlet("Hello");
+        assert!(banner.lines().count() > 1, "{}", banner);
+        assert_eq!(banner, figlet("Hello"));
+        // At the limit the text is rendered, beyond it it is returned unchanged.
+        let at_limit = "x".repeat(MAX_FIGLET_LEN);
+        assert_ne!(figlet(&at_limit), at_limit);
+        let too_long = "x".repeat(MAX_FIGLET_LEN + 1);
+        assert_eq!(figlet(&too_long), too_long);
+        // The limit counts characters, not bytes.
+        let wide = "é".repeat(MAX_FIGLET_LEN);
+        assert_ne!(figlet(&wide), wide);
     }
 
     #[test]
