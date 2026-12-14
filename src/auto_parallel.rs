@@ -26,6 +26,8 @@
 //!   Globals the main loop only reads (set in BEGIN or with `-v`) are copied to the workers.
 //! * The main loop does not read `NR`, `FNR`, `FILENAME` or `PID`, which count per worker, nor
 //!   assign a special variable.
+//! * The main loop does not look at the keys (`length(a)`, `k in a`, `for (k in a)`) of an array
+//!   it subscripts: reading `a[k]` adds the key, and each worker adds only those of its records.
 //! * END does not read the last record (`$0`, `$n`, `NF`) or `RSTART`/`RLENGTH`.
 //! * END does not walk an array the main loop fills with `for (k in a)` unless
 //!   `PROCINFO["sorted_in"]` is set to an order on every path before the walk: the keys of an array merged from the workers come in another
@@ -182,6 +184,9 @@ fn check<'a>(prog: &ast::Prog<'a, 'a, &'a str>, given: &[&str]) -> bool {
     // Name -> the actions (by index) that mention it other than in a sum, `usize::MAX` for a
     // pattern.
     let mut mentioned: HashMap<&'a str, HashSet<usize>> = HashMap::new();
+    // Arrays the main loop subscripts, and arrays whose keys it looks at (see `MainVisitor`).
+    let mut subscripted: HashSet<&'a str> = HashSet::new();
+    let mut keys_seen: HashSet<&'a str> = HashSet::new();
     let mut bodies: Vec<Vec<&'a S<'a>>> = Vec::new();
     let actions: Vec<&'a S<'a>> = prog.pats.iter().filter_map(|(_, b)| *b).collect();
     let ints = int_vars(&actions);
@@ -200,6 +205,8 @@ fn check<'a>(prog: &ast::Prog<'a, 'a, &'a str>, given: &[&str]) -> bool {
             fraction_summed: &mut fraction_summed,
             ints: &ints,
             mentioned: &mut mentioned,
+            subscripted: &mut subscripted,
+            keys_seen: &mut keys_seen,
             action: usize::MAX,
         };
         if let Some(e) = pat_expr {
@@ -215,6 +222,12 @@ fn check<'a>(prog: &ast::Prog<'a, 'a, &'a str>, given: &[&str]) -> bool {
         bodies.push(top_level(body));
     }
     if main.bad {
+        return false;
+    }
+    // Reading `a[k]` adds the key `k` to `a`. Each worker adds the keys of its own records only,
+    // so `length(a)`, `k in a` or `for (k in a)` in the main loop see fewer keys than in a serial
+    // run. (The arrays are merged at the end, so END sees the same keys.)
+    if subscripted.intersection(&keys_seen).next().is_some() {
         return false;
     }
     let is_special = |n: &str| crate::builtins::VARIABLES.contains_key(n);
@@ -1133,6 +1146,10 @@ struct MainVisitor<'a, 'v> {
     /// Variables that hold whole numbers (see `int_vars`).
     ints: &'v HashSet<&'a str>,
     mentioned: &'v mut HashMap<&'a str, HashSet<usize>>,
+    /// Arrays subscripted (`a[k]`, read or updated): this adds the key to the array.
+    subscripted: &'v mut HashSet<&'a str>,
+    /// Arrays whose keys are looked at: `length(a)`, `k in a`, `for (k in a)`.
+    keys_seen: &'v mut HashSet<&'a str>,
     /// The index of the action walked, `usize::MAX` for a pattern.
     action: usize,
 }
@@ -1166,8 +1183,14 @@ impl<'a, 'v> MainVisitor<'a, 'v> {
             Expr::Cond(_) | Expr::ReadStdin | Expr::Getline { .. } => self.ok = false,
             Expr::Var(n) => self.mention(n),
             Expr::Unop(_, x) => self.expr(x),
+            Expr::Index(l, r) => {
+                if let Expr::Var(n) = l {
+                    self.subscripted.insert(n);
+                }
+                self.expr(l);
+                self.expr(r);
+            }
             Expr::Binop(_, l, r)
-            | Expr::Index(l, r)
             | Expr::And(l, r)
             | Expr::Or(l, r)
             | Expr::Nullish(l, r)
@@ -1197,6 +1220,14 @@ impl<'a, 'v> MainVisitor<'a, 'v> {
                     self.ok = false;
                     return;
                 }
+                let keys_of = match f {
+                    Either::Left("length")
+                    | Either::Right(Function::Length | Function::Contains) => args.first(),
+                    _ => None,
+                };
+                if let Some(Expr::Var(n)) = keys_of {
+                    self.keys_seen.insert(n);
+                }
                 args.iter().for_each(|a| self.expr(a));
             }
         }
@@ -1214,6 +1245,7 @@ impl<'a, 'v> MainVisitor<'a, 'v> {
                         self.fraction_summed.insert(n);
                     }
                     if let Some(k) = k {
+                        self.subscripted.insert(n);
                         self.expr(k);
                     }
                     if let Some(rhs) = rhs {
@@ -1248,6 +1280,9 @@ impl<'a, 'v> MainVisitor<'a, 'v> {
             }
             Stmt::ForEach(v, arr, body) => {
                 self.mention(v);
+                if let Expr::Var(n) = arr {
+                    self.keys_seen.insert(n);
+                }
                 self.expr(arr);
                 self.stmt(body);
             }
@@ -1293,6 +1328,10 @@ mod tests {
             "BEGIN { PROCINFO[\"sorted_in\"] = \"@ind_str_asc\" } { a[$2] += $3 > 500 } END { for (k in a) print k, a[k] }",
             "{ a[$2] -= index($3, \"5\") + 1 } END { PROCINFO[\"sorted_in\"] = \"@val_num_desc\"; for (k in a) print k, a[k] }",
             "{ c[$5]++ } END { print length(c) }",
+            // Lookup tables read in the main loop: the keys added are merged for END.
+            "BEGIN { w[1] = 2 } { if (w[$1 % 2]) n++ } END { print n + 0 }",
+            "{ if (a[$1]) c++ } END { print length(a), c + 0 }",
+            "BEGIN { w[1] = 2 } { if ($1 in w) n++ } END { print n + 0 }",
             "/ERROR/ { c++ } END { print c + 0 }",
             "$3 > 500 { hi++ } $3 <= 500 { lo-- } END { print hi, lo }",
             "BEGIN { FS = \",\"; t = 100 } $3 > t { n++ } END { print n }",
@@ -1412,7 +1451,12 @@ mod tests {
                 let mut buf = Vec::new();
                 let mut parsed = super::ast::Prog::from_stage(&arena, super::Stage::Main(()));
                 super::parsing::syntax::ProgParser::new()
-                    .parse(&arena, &mut buf, &mut parsed, super::lexer::Tokenizer::new(&prog))
+                    .parse(
+                        &arena,
+                        &mut buf,
+                        &mut parsed,
+                        super::lexer::Tokenizer::new(&prog),
+                    )
                     .unwrap_or_else(|e| panic!("{prog}: {e:?}"));
                 assert!(!safe(&prog, &[]), "{prog}");
             }
@@ -1440,6 +1484,11 @@ mod tests {
             "{ for (i in 1..$1) {}; if (i == 1) c++ } END { print c + 0 }",
             "{ for (i in 1..1) {}; if (i == 0) c++ } END { print c + 0 }",
             "{ for (i in 3..=1) {}; c += i == 3 } END { print c + 0 }",
+            // Reading `a[k]` adds the key to `a`: each worker sees only the keys of its records.
+            "{ if (a[$1 % 2]) c++; if (length(a) == 2) n++ } END { print n + 0 }",
+            "{ x = a[$1 % 2]; if (0 in a) n++ } END { print n + 0 }",
+            "{ x = a[$1]; for (k in a) n++ } END { print n + 0 }",
+            "{ x = a[$1] } length(a) > 2 { n++ } END { print n + 0 }",
             // Sums of fractions depend on the order of the additions.
             "{ s += $3 } END { print s }",
             "{ a[$2] += $3 } END { for (k in a) print k, a[k] }",
