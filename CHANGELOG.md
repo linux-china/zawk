@@ -1,5 +1,7 @@
 # Unreleased
 
+* **Behavior change**: a string that cannot be a strnum (a string constant, a concatenation, the result of a string function such as `substr` or `sprintf`, or a variable or array element holding one) is true in a condition (`if`, `while`, `for`, `!`, `&&`, `||`, `?:`, patterns) whenever it is not empty, as in POSIX awk and gawk: `if ("0")`, `if ($1 "")` for a field `0`, and `x = " 0 "; if (x)` are true, and `!"0"` is `0`. It was false when the string looked like a zero. Strnums (fields, `getline`, `split`, `-v`, ...) that look like a zero are still false, and `??`/`??=` still treat any string that looks like a zero as empty
+
 # Version 0.8.1 (2026-12-10)
 
 * Add `bucket(x, e1, e2, ...)`: put a number into buckets. The edges `e1 < e2 < ...` (at least 2) define the half-open intervals `[e1, e2)`, `[e2, e3)`, ..., and the result is the 1-based index of the interval holding `x`; `0` when `x` is below the first edge, at or above the last one, or not a number: `bucket(15, 0, 10, 20, 30)` is `2`, `{ count[bucket($3, 0, 18, 40, 65, 200)]++ }` counts rows by age group

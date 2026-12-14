@@ -162,17 +162,19 @@ $ echo "017 0b101 1,250" | zawk '{ print strtonum($1), strtonum($2), strtonum($3
 |----------------------------------------|------------------------------------------------|---------------------------------------|
 | number                                 | `0`, `0.0`, `-0`                               | any other number, including `NaN`     |
 | unassigned variable / missing element  | always                                         | —                                     |
-| string constant or variable            | `""`, and a string that looks like zero: `"0"`, `"0.0"`, `" +0 "`, `"0x0"` | any other string: `"abc"`, `" "`, `"00a"`, `"false"` |
+| string (constant, concatenation, string function result) | `""` only                  | any non-empty string, including `"0"`, `"0.0"`, `" 0 "`, `"abc"`, `"false"` |
 | strnum (field, `getline`, `split`)     | empty, or looks like zero (`0`, `0.00`, `-0`)  | anything else                         |
 | regex literal `/re/`                   | `$0` does not match                            | `$0` matches                          |
 | array                                  | not allowed: test `length(a)` or `k in a`      |                                       |
 | dataframe handle                       | never (it is a non-empty string)               | always: test `df_nrow(d)` instead     |
 
-The string rule is also the one of `??` and `mkbool`, so `x ? x : d` and `x ?? d` agree.
+As in POSIX awk and gawk, only a strnum is tested as a number: `if ($1 "")` is true for a field `0`, since the
+concatenation is a string. `??` and `mkbool` are not conditions: they treat any string that looks like zero as
+empty/false, so `x ?? d` is `d` for `x = "0"` while `x ? x : d` is `"0"`.
 
 ```awk
 BEGIN {
-    print !0, !1, !"", !"abc", !"0", !"0.0", !" "    # 1 0 1 0 1 1 0
+    print !0, !1, !"", !"abc", !"0", !"0.0", !" "    # 1 0 1 0 0 0 0
     if (!u) print "unassigned is false"
     print ("false" ? "T" : "F")                      # T: a non-empty word
     print (mkbool("false") ? "T" : "F")              # F: mkbool reads true/false, yes/no, on/off

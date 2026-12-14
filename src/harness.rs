@@ -1028,7 +1028,7 @@ depth 0: k=1 v=99
         z = 3 ? 5 : 0 ? 8 : 7
         print w, x, y, z
         }"#,
-        "0 0 1 5\n"
+        "1 0 1 5\n"
     );
 
     test_program!(
@@ -1043,13 +1043,15 @@ depth 0: k=1 v=99
     );
 
     test_program!(
-        string_truthiness_matches_nullish,
+        // Strings that cannot be strnums are true unless empty (POSIX); `??` still treats a
+        // string that looks like a zero as missing.
+        non_strnum_string_truthiness,
         r#" BEGIN {
         z = "0.0"
-        if ("0.0") print "bad"; else print "F"
+        if ("0.0") print "T"; else print "F"
         print !" 0", !"abc", !"", !"0x0", (z ? "T" : "F"), (z ?? "G")
         }"#,
-        "F\n1 0 1 1 F G\n"
+        "T\n0 0 1 0 T G\n"
     );
 
     test_program!(

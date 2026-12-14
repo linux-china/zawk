@@ -1038,8 +1038,15 @@ impl<'a> Typer<'a> {
                         Either::Left(LL::CmpStrNum { s, s_kind, .. }) => {
                             refine(sna, s_kind, s.reflect().0)
                         }
-                        // `NotStr` is not refined: any string that looks like a zero is false,
-                        // strnum or not, so `if (s)` agrees with `s ?? d`.
+                        // A string that cannot be a strnum (a constant, a concatenation, the
+                        // result of a string function) is true when it is not empty, as in
+                        // POSIX: `if ("0")` and `if ($1 "")` are true. `l ?? r` tests a value
+                        // marked as a strnum source, so it still treats "0" as missing.
+                        Either::Left(LL::NotStr(_, s, strnum)) => {
+                            if *strnum && !sna.may_be_strnum(s.reflect().0) {
+                                *strnum = false;
+                            }
+                        }
                         Either::Left(LL::AwkStrtonum(_, text, strnum))
                         | Either::Left(LL::TypeOfString(_, text, strnum)) => {
                             let mut kind = if *strnum {
@@ -1275,7 +1282,8 @@ impl<'a, 'b> View<'a, 'b> {
                             }
                             Ty::Str => {
                                 // A string is true unless it is false as `!s` is (empty, or a
-                                // strnum equal to zero).
+                                // strnum equal to zero; `refine_string_comparisons` drops the
+                                // strnum test for strings that cannot be strnums).
                                 let not = self.regs.stats.reg_of_ty(Ty::Int);
                                 self.pushl(LL::NotStr(not.into(), reg.into(), true));
                                 let dst = self.regs.stats.reg_of_ty(Ty::Int);
@@ -1638,7 +1646,8 @@ impl<'a, 'b> View<'a, 'b> {
             Unop(Column) | Unop(Not) | Unop(Neg) | Unop(Pos) if res_reg == UNUSED => {}
             Unop(Column) => self.pushl(LL::GetColumn(res_reg.into(), conv_regs[0].into())),
             Unop(Not) => match conv_tys[0] {
-                // Treated as a strnum: any string that looks like a zero is false.
+                // Treated as a strnum (a string that looks like a zero is false) unless
+                // `refine_string_comparisons` finds it cannot be one: `!"0"` is 0.
                 Ty::Str => self.pushl(LL::NotStr(res_reg.into(), conv_regs[0].into(), true)),
                 // !x for a float is x == 0: !0.25 is 0, not !int(0.25).
                 Ty::Float => {

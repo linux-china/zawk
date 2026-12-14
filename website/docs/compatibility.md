@@ -41,11 +41,6 @@ behavior in a few places:
 - **A name is an array or a scalar for the whole program**, decided from every use of it, reachable or not:
   `if (0) { a = 2 } else { a[1] = 1 }` is rejected at compile time ("attempt to use array `a` in a scalar
   context"), while gawk only fails if a conflicting use actually runs. Use different names.
-- **A string that looks like zero is false**, whether it is a constant, a string variable or a field:
-  `if ("0")`, `if ("0.0")` and `if ("0x0")` are false, and `!"0"` / `!"0.0"` are `1` (gawk treats every
-  non-empty string constant as true, so `!"0"` is `0` there). This is the difference most likely to bite when
-  porting: a gawk script that tests for a non-empty string with `if (s)` takes the other branch when `s` is
-  `"0"`. Write `if (s != "")` or `if (length(s))` instead.
 - **Hexadecimal numbers** are recognized in source and in input data: `0x10` is 16, `"0x10" + 0` is 16 (gawk: 0),
   and for an input line `0x10 16`, `$1 == $2` is true (gawk compares them as strings). A leading zero is
   decimal: `010` in source is 10 (gawk: 8).

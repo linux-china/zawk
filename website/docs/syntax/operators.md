@@ -16,7 +16,8 @@ zawk -v port=8080 'BEGIN { print host ?? "localhost", port ?? 80 }'
 ```
 
 - **Empty** means uninitialized, `""`, or a number that is zero. A string that looks like zero (`"0"`, `"0.0"`,
-  `"+0"`) is empty too.
+  `"+0"`) is empty too, even a string constant: this differs from conditions, where `if ("0")` is true as in
+  POSIX awk (only a strnum such as a field is tested as a number).
 - A field holding `0` is therefore replaced: for numeric columns where `0` is valid data, write
   `($3 == "" ? 0 : $3)`.
 - An array element on the left is only read when it exists, as with `k in a`: `a[k] ?? "none"` does not create `a[k]`.
