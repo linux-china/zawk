@@ -150,7 +150,7 @@ lettre = { version = "0.11.26", default-features = false, features = ["smtp-tran
 thiserror = "2.0.21"
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-rustls-no-provider"] }
 # explicit ring provider for MQTT over TLS: rustls has both ring and aws-lc-rs enabled by other dependencies
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.14.0"
 strsim = "0.11"
