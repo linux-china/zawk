@@ -96,6 +96,7 @@ zawk --lint -f report.awk data.csv     # lint, then run if there is no error
 | W119 | `FS` assigned in a main rule: applies from the next record only |
 | W123 | arithmetic in a `dec_*` argument (`dec_add(t, $3 * 1.06)`): computed in floating point first |
 | W130 | `df_nrow(df_filter(d, ...))`, or `t = df_filter(d, ...)` without `df_free(t)` in the same rule, in a main rule: the table is never freed, one is left per record |
+| W131 | a number with a fraction stored into a variable, array or function result that also holds strings (`x = 1234567.89; if (c) x = "n/a"`, `return n ? s / n : "n/a"`, `row[1] = $1; row[2] = $2 * 1.08`): it is kept as text with `CONVFMT` (6 significant digits), so later arithmetic and `printf` see `1234570`; keep numbers and strings apart, or store `sprintf("%.17g", x)` (see [Data Types](data-type.md#numbers-stored-together-with-strings)) |
 | W201 | variable read but never set |
 | W202 / W203 | `printf` format with more / fewer arguments than given |
 | W206 | variable set but never read (typo: `totl += $1` ... `print total`) |

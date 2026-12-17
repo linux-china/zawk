@@ -351,12 +351,13 @@ fn check_program(prog: &str, opts: &Options) -> Vec<Diagnostic> {
     diags
 }
 
-/// Builds and type checks a parsed program, returning the first error found.
+/// Builds and type checks a parsed program: the first error found, or the warnings that need the
+/// types (W131).
 fn compile_program<'a>(
     a: &'a Arena,
     text: &str,
     program: ast::Prog<'a, 'a, &'a str>,
-) -> Option<Diagnostic> {
+) -> Vec<Diagnostic> {
     let program = a.alloc(program);
     // The type checker reports some unsupported programs with a panic: report it as an error
     // instead of crashing (and keep the panic message off stderr).
@@ -364,26 +365,53 @@ fn compile_program<'a>(
     std::panic::set_hook(Box::new(|_| {}));
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut ctx = cfg::ProgramContext::from_prog(a, program, Escaper::Identity)?;
-        compile::context_compiles(&mut ctx)
+        let lossy = crate::types::lossy_stores(&ctx);
+        compile::context_compiles(&mut ctx)?;
+        Ok::<_, crate::common::CompileError>(lossy)
     }));
     std::panic::set_hook(hook);
     match res {
-        Ok(Ok(())) => None,
-        Ok(Err(e)) => Some(compile_diagnostic(text, &e.0, e.1)),
+        Ok(Ok(lossy)) => lossy.iter().map(lossy_store_warning).collect(),
+        Ok(Err(e)) => vec![compile_diagnostic(text, &e.0, e.1)],
         Err(panic) => {
             let msg = panic
                 .downcast_ref::<String>()
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_else(|| "unknown error".to_string());
-            Some(Diagnostic {
+            vec![Diagnostic {
                 code: "E900",
                 severity: Severity::Error,
                 message: format!("internal compiler error: {}", msg),
                 loc: None,
-            })
+            }]
         }
     }
+}
+
+/// W131: a number stored into a variable, array or function result that also holds strings, which
+/// zawk keeps as a string (see `types::LossyStore`).
+fn lossy_store_warning(store: &crate::types::LossyStore) -> Diagnostic {
+    use crate::types::LossyTarget;
+    let what = match &store.target {
+        LossyTarget::Var(name) => format!("{} also holds strings: the number stored here", name),
+        LossyTarget::Array(name) => {
+            format!("array {} also holds strings: the number stored in it here", name)
+        }
+        LossyTarget::Result(name) => format!(
+            "function `{}` also returns strings: the number it returns here",
+            name
+        ),
+        LossyTarget::Expr => "this number is part of a value that can also be a string (`c ? x : \"n/a\"`) and is read as a number: it".to_string(),
+    };
+    warning(
+        "W131",
+        format!(
+            "{} is kept as text with CONVFMT (`%.6g` by default: 1234567.89 becomes 1.23457e+06; whole numbers keep all their digits), and later arithmetic, comparisons and `printf \"%.2f\"` see the rounded value, where gawk keeps the number; keep numbers and strings apart (another variable or array), or store `sprintf(\"%.17g\", ...)` to keep every digit",
+            what
+        ),
+        store.loc,
+    )
 }
 
 fn parse_diagnostic(prog: &str, err: &ParseError<Loc, Tok, lexer::Error>) -> Diagnostic {
@@ -3426,6 +3454,91 @@ mod tests {
         assert!(message(&v, 2).contains("always true"));
         assert_eq!(v["diagnostics"][2]["line"], 2);
         assert_eq!(v["diagnostics"][2]["column"], 1);
+    }
+
+    #[test]
+    fn numbers_stored_as_text() {
+        // a variable merged with a string at an `if`
+        let v = run("BEGIN { x = 1234567.89\n  if (0) x = \"s\"; print x * 100 }");
+        assert_eq!(codes(&v), ["W131"]);
+        assert!(message(&v, 0).starts_with("`x` also holds strings"));
+        assert!(message(&v, 0).contains("CONVFMT"));
+        assert!(message(&v, 0).contains("sprintf(\"%.17g\", ...)"));
+        assert_eq!(v["diagnostics"][0]["line"], 1);
+        assert_eq!(v["diagnostics"][0]["column"], 9);
+        // the values of an array, a field kept next to a number
+        let v = run("{ row[1] = $1; row[2] = $2 * 1.08 } END { printf \"%.2f\\n\", row[2] }");
+        assert_eq!(codes(&v), ["W131"]);
+        assert!(message(&v, 0).starts_with("array `row` also holds strings"));
+        assert_eq!(v["diagnostics"][0]["column"], 28);
+        // a function returning a number or a string, through `?:`
+        let v = run(
+            "function avg(s, n) {\n  return n ? s / n : \"n/a\"\n}\n{ s += $2; n++ } END { printf \"%.2f\\n\", avg(s, n) }",
+        );
+        assert_eq!(codes(&v), ["W131"]);
+        assert!(message(&v, 0).starts_with("function `avg` also returns strings"));
+        assert_eq!(v["diagnostics"][0]["line"], 2);
+        // a number computed in a loop from a field, a returned number kept with a string, a
+        // product of the strings `split` gives, a parameter
+        assert_eq!(
+            codes(&run("{ t = $1; for (i = 0; i < 3; i++) t = t * 1.1; print t }")),
+            ["W131"]
+        );
+        assert_eq!(
+            codes(&run(
+                "function g(x) { return x * 1.5 } { v = g($1); if (v > 10) v = \"big\"; print v }"
+            )),
+            ["W131"]
+        );
+        assert_eq!(
+            codes(&run("{ split($0, a); a[3] = a[1] * a[2] } END { print a[3] }")),
+            ["W131"]
+        );
+        let v = run("function h(p) { if (p > 1) p = p / 3; return p \"\" } { print h($1) }");
+        assert_eq!(codes(&v), ["W131"]);
+        assert!(message(&v, 0).starts_with("`p` (parameter of function `h`)"));
+        // a `?:` or `??` value read as a number (it is a string: one side is)
+        let v = run("{ printf \"%.2f\\n\", (NR > 1 ? $2 / 3 : \"n/a\") }");
+        assert_eq!(codes(&v), ["W131"]);
+        assert!(message(&v, 0).starts_with("this number is part of a value that can also be a string"));
+        assert_eq!(codes(&run("{ print (NR > 1 ? $2 / 3 : \"n/a\") + 0 }")), ["W131"]);
+        assert_eq!(codes(&run("{ s = sprintf(\"%d\", (NR > 1 ? $2 / 3 : \"n/a\")); print s }")), ["W131"]);
+        assert_eq!(codes(&run("{ v = $2 / 3; printf \"%.2f\\n\", v ?? \"n/a\" }")), ["W131"]);
+        // reported once for a function called with arguments of several types
+        assert_eq!(
+            codes(&run(
+                "function k(v, s) { s = v / 7; if (v < 0) s = \"neg\"; return s } BEGIN { print k(1), k(\"2\"), k(2.5) }"
+            )),
+            ["W131"]
+        );
+
+        // numbers that keep their digits: integers, whole products, literals that `%.6g` keeps
+        assert!(codes(&run("BEGIN { x = 1234567; if (0) x = \"s\"; print x }")).is_empty());
+        assert!(codes(&run("BEGIN { n = 3; x = n * 2; if (0) x = \"s\"; print x }")).is_empty());
+        assert!(codes(&run(
+            "function fill(n,    sc, i) { for (i = 1; i <= n; i++) sc[i] = i * i; split(\"1 2 3\", sc) } BEGIN { fill(5) }"
+        ))
+        .is_empty());
+        assert!(codes(&run("BEGIN { h[\"x\"] = \"b\"; h[\"w\"] = 2.5; x = 0.1; if (0) x = \"s\"; print x, h[\"w\"] }")).is_empty());
+        // a number and a string in different versions of a variable (no merge), in different
+        // variables, or read as a string where awk converts it anyway
+        assert!(codes(&run("BEGIN { x = 1234567.89; print x * 100; x = \"s\"; print x }")).is_empty());
+        assert!(codes(&run("{ s += $2 } END { avg = NR ? s / NR : 0; print (NR ? avg : \"n/a\") }")).is_empty());
+        assert!(codes(&run("{ print (NR > 1 ? $2 / 3 : \"n/a\"), \"v=\" (NR ? $2 / 3 : \"\") }")).is_empty());
+        assert!(codes(&run("{ printf \"%s\\n\", (NR > 1 ? $2 / 3 : \"n/a\") }")).is_empty());
+        assert!(codes(&run("BEGIN { x = 1.5 * 3.3; print substr(x, 1), x \"\", length(x) }")).is_empty());
+        assert!(codes(&run(
+            "function n_sub(x) { sub(/2/, \"9\", x); return x } BEGIN { y = 2.25 * 3.1; print n_sub(y) }"
+        ))
+        .is_empty());
+        // the workarounds of the docs
+        assert!(codes(&run(
+            "function avg(s, n) { return n ? s / n : 0 } { s += $2; n++ } END { if (n) printf \"%.2f\\n\", avg(s, n); else print \"n/a\" }"
+        ))
+        .is_empty());
+        assert!(codes(&run("BEGIN { x = sprintf(\"%.17g\", 1234567.89); if (0) x = \"s\"; printf \"%.2f\\n\", x }")).is_empty());
+        // a program that does not type check reports only the error
+        assert_eq!(codes(&run("BEGIN { a[1] = 1.5; a = \"s\" }"))[0].chars().next(), Some('E'));
     }
 
     #[test]

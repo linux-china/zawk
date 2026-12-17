@@ -282,6 +282,13 @@ considered more general than anything else. Note that unification is a special
 case of this model, where "flows" constraints are added in both directions. This
 is how map assignment is implemented.
 
+The price of a single type per variable is paid where a number with a fraction
+flows into a node that is a string: it is converted with `CONVFMT` (`%.6g`) when
+it is stored, so `x = 1234567.89; if (c) x = "n/a"` leaves `1.23457e+06` in `x`,
+where gawk keeps the number. `zawk lint` reports such stores as W131 (see
+`lossy_stores` in `src/types.rs`), and [Data Types](../website/docs/data-type.md#numbers-stored-together-with-strings)
+lists the ways around it.
+
 This is the core of how zawk's type inference works: it wires up a directed
 graph and runs the "flows" rule until the values in the graph's nodes stop
 changing. This is slower than unification-based algorithms (which get to use

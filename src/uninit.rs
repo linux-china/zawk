@@ -109,10 +109,14 @@ pub(crate) fn uninit_cmp_operands<'a, 'b, I: std::fmt::Display>(
 /// printed with `%s`: those read as strings. `None` when the format is not a literal, or uses
 /// positional arguments (`%1$s`).
 pub(crate) fn printf_str_args<I>(fmt: &Expr<I>, nargs: usize) -> Option<Vec<bool>> {
-    let fmt = match fmt {
-        Expr::StrLit(s) => *s,
-        _ => return None,
-    };
+    match fmt {
+        Expr::StrLit(s) => printf_str_specs(s, nargs),
+        _ => None,
+    }
+}
+
+/// `printf_str_args` for the text `fmt` of a format.
+pub(crate) fn printf_str_specs(fmt: &[u8], nargs: usize) -> Option<Vec<bool>> {
     let mut res = vec![false; nargs];
     let mut arg = 0;
     let mut i = 0;
