@@ -5022,10 +5022,12 @@ fn builtin_variable_and_array_argument_errors_are_located() {
         "BEGIN { for (k in NF) n++ }",
         "line 1, column 19: attempt to use scalar `NF` as an array",
     );
+    // The SQL functions only constrain the key type of their parameter array: `k` keeps its
+    // numeric values (`map[str]int`), and only its string keys are an error.
     assert_fatal(
         r#"BEGIN { k["a"] = 5; sqlite_execute("t.db", "insert into t values(?)", k) }"#,
         "line 1, column 21: sqlite_execute: argument 3 must be an array with integer keys (a[1], a[2], ...) \
-         of type map[int]str, but array `k` has type map[str]str",
+         of type map[int]str, but array `k` has type map[str]int",
     );
     // A scalar passed to an array parameter of a builtin: the message names the argument.
     assert_fatal(
