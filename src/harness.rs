@@ -1593,6 +1593,55 @@ this as well"#
         "1 3 1 3\n1 8 11\ne a\n10 x\n[] [b]\n-1.5 -1.5\n"
     );
 
+    // Numbers keep their value: integers give an integer and numbers a number (computed with all
+    // their digits, printed with OFMT), so a running `max(m, x)` stays a number; with a string
+    // among them, all of them are text (`max("0x20", 10)` is 0x20). A NaN gives way.
+    test_program!(
+        min_max_numbers_keep_their_value,
+        r#"BEGIN {
+    OFMT = "%.10g"
+    print min(1234567.81, 1234567.89) * 100, max(1234567.81, 1234567.89)
+    x = 9007199254740992; x++; print max(x, 1), min(x, x + 1)
+    print typeof(max(1, 2)), typeof(max(1.5, 2)), typeof(max("a", 1)), (max(0, 0) ? "T" : "F")
+    print max("0x20", 10), max(" 5", 10)
+    nan = log(-1); print max(nan, 1), min(1, nan, 0.5)
+}
+{ m = max(m, $1 * 1) }
+END { print m }"#,
+        "123456781 1234567.89\n9007199254740993 9007199254740993\nnumber number string F\n0x20 10\n1 0.5\n1234567.89\n",
+        @input "3\n1234567.89\n2\n",
+        @types [x :: Int]
+    );
+
+    // A number passed to a DataFrame function, as `json_set`'s value or to `row_hash` keeps all
+    // its digits (CONVFMT's `%.6g` made 1234567.89 1.23457e+06), whatever CONVFMT is.
+    test_program!(
+        data_arguments_keep_all_digits,
+        r#"BEGIN {
+    d = df_new("x:double,s"); df_append(d, 1234567.89, 1234567.89); df_append(d, 1234568, 0.1 + 0.2)
+    print df_to_json(d)
+    print df_nrow(df_filter(d, "x > @m", "m", 1234567.5)), df_nrow(df_filter(d, "x == @m", "m", 1234567.89))
+    print json_set("{}", "a", 1234567.89), (row_hash(1234567.89) == row_hash(1234567.81))
+    CONVFMT = "%.2f"; df_append(d, 0.125, 2.5); print df_get(d, 3, "x"), df_get(d, 3, "s"), df_get(d, 1, "s") - 1234567
+}"#,
+        "[{\"x\":1234567.89,\"s\":\"1234567.89\"},{\"x\":1234568,\"s\":\"0.30000000000000004\"}]\n2 1\n{\"a\":1234567.89} 0\n0.125 2.5 0.89\n"
+    );
+
+    // An array of numbers passed to the database functions or `df_from_array` keeps its type (it
+    // is not made an array of CONVFMT text): they read a copy with the numbers as exact text,
+    // which SQLite binds as numbers. An array of strings is passed as it is.
+    test_program!(
+        numeric_arrays_reach_sqlite_and_df_from_array_exactly,
+        r#"BEGIN {
+    p[1] = 1234567.89; p[2] = 42; r = sqlite_query(":memory:", "select ?1, typeof(?1), ?2, typeof(?2)", p); print r[1]
+    c["a"] = 1234567.89; c["b"] = 2; print df_to_json(df_from_array(c, "k,v"))
+    split("x 7", q); r = sqlite_query(":memory:", "select ?1, ?2", q); print r[1]
+}"#,
+        "1234567.89,real,42,integer\n[{\"k\":\"a\",\"v\":\"1234567.89\"},{\"k\":\"b\",\"v\":\"2\"}]\nx,7\n",
+        @input "",
+        @types [p :: MapIntFloat, c :: MapStrFloat, q :: MapIntStr]
+    );
+
     // bucket(x, e1, e2, ...): the 1-based index of the interval [e(i), e(i+1)) holding x, else 0.
     test_program!(
         bucket_intervals,

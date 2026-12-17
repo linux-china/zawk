@@ -2394,6 +2394,37 @@ impl<'a> CodeGenerator for View<'a> {
         self.bind_val(dst.reflect(), res)
     }
 
+    fn min_max_num_n(&mut self, dst: Ref, args: &[Ref], is_max: bool) -> Result<()> {
+        let Some((first, rest)) = args.split_first() else {
+            return err!("min/max of no items");
+        };
+        let mut best = self.get_val(*first)?;
+        for a in rest {
+            let x = self.get_val(*a)?;
+            // a strict comparison: on ties the earliest item stays (`math_util::pick_float`)
+            let better = if dst.1 == compile::Ty::Float {
+                let cc = if is_max {
+                    FloatCC::GreaterThan
+                } else {
+                    FloatCC::LessThan
+                };
+                let better = self.builder.ins().fcmp(cc, x, best);
+                // a NaN so far gives way to the next item
+                let nan = self.builder.ins().fcmp(FloatCC::Unordered, best, best);
+                self.builder.ins().bor(better, nan)
+            } else {
+                let cc = if is_max {
+                    IntCC::SignedGreaterThan
+                } else {
+                    IntCC::SignedLessThan
+                };
+                self.builder.ins().icmp(cc, x, best)
+            };
+            best = self.builder.ins().select(better, x, best);
+        }
+        self.bind_val(dst, best)
+    }
+
     fn row_hash_n(&mut self, dst: &IntReg, args: &[StrReg]) -> Result<()> {
         let (addr, num_args) = self.str_ptr_array(args)?;
         let res = self.call_intrinsic(Op::Intrinsic(external!(row_hash)), &mut [addr, num_args])?;

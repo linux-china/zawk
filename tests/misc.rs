@@ -4888,6 +4888,28 @@ fn decimal_float_arguments_keep_all_digits() {
 }
 
 #[test]
+fn kv_put_value_keeps_all_digits() {
+    // The value is data: all its digits, not CONVFMT's `1.23457e+06`. A key stays CONVFMT text, as
+    // an array subscript does, so the same number finds it again.
+    let home = tempdir().unwrap();
+    let prog = r#"BEGIN {
+        kv_put("ns", 0.1, 1234567.89); kv_put("ns", 1234567.89, "v")
+        print kv_get("ns", 0.1), kv_get("ns", "0.1"), kv_get("ns", 1234567.89), kv_get("ns", "1.23457e+06")
+        kv_clear("ns")
+    }"#;
+    for backend_arg in BACKEND_ARGS {
+        Command::cargo_bin("zawk")
+            .unwrap()
+            .env("HOME", home.path())
+            .arg(String::from(*backend_arg))
+            .arg(prog)
+            .assert()
+            .success()
+            .stdout("1234567.89 1234567.89 v v\n");
+    }
+}
+
+#[test]
 fn decimal_failures_return_empty_with_warning() {
     let prog = r#"BEGIN { ERRNO = ""; print "[" dec_div(1, 0) "][" dec_add("abc", 1) "][" dec_round(1, 2, "nearest") "][" dec_cmp("x", 1) "]"; print (ERRNO != "") }"#;
     for backend_arg in BACKEND_ARGS {

@@ -1130,8 +1130,9 @@ impl<'b, 'c> TypeContext<'b, 'c> {
                         _ => err,
                     });
                 }
-                // Arrays are not converted between key and value types.
-                if ty.is_array() && ty != exp {
+                // Arrays are not converted between key and value types (but for the copies of
+                // `Function::converts_array_arg`).
+                if ty.is_array() && ty != exp && !f.converts_array_arg(*ty, *exp) {
                     return Err(self.array_arg_error(edge.target(), f, i, *arg, *ty, *exp));
                 }
             }

@@ -1574,12 +1574,17 @@ impl<'a, 'b> View<'a, 'b> {
         let mut conv_regs: cfg::SmallVec<_> = smallvec![UNUSED; args.len()];
         let (conv_tys, res_ty) = bf.type_sig(&args_tys[..])?;
 
-        for (areg, (aty, (creg, cty))) in args_regs.iter().cloned().zip(
-            args_tys
-                .iter()
-                .cloned()
-                .zip(conv_regs.iter_mut().zip(conv_tys.iter().cloned())),
-        ) {
+        for (arg_ix, (areg, (aty, (creg, cty)))) in args_regs
+            .iter()
+            .cloned()
+            .zip(
+                args_tys
+                    .iter()
+                    .cloned()
+                    .zip(conv_regs.iter_mut().zip(conv_tys.iter().cloned())),
+            )
+            .enumerate()
+        {
             if aty == cty {
                 *creg = areg;
             } else if matches!(bf, IntFunc(_)) && matches!(aty, Ty::Float | Ty::Str) {
@@ -1595,11 +1600,32 @@ impl<'a, 'b> View<'a, 'b> {
                 let reg = self.regs.stats.reg_of_ty(cty);
                 self.pushl(LL::FloatToBits(reg.into(), freg.into()));
                 *creg = reg;
-            } else if matches!(bf, Decimal(_) | DecCmp) && aty == Ty::Float && cty == Ty::Str {
-                // `dec_*` work on decimal text: a float argument becomes its shortest round-trip
-                // form, not CONVFMT's `%.6g` (`dec_add(1234567.89, 0)` is "1234567.89").
+            } else if aty == Ty::Float && cty == Ty::Str && bf.exact_str_arg(arg_ix) {
+                // Data (`dec_*` decimal text, `df_*` values, ...): a float argument becomes its
+                // shortest round-trip form, not CONVFMT's `%.6g` (`dec_add(1234567.89, 0)` is
+                // "1234567.89").
                 let reg = self.regs.stats.reg_of_ty(cty);
                 self.pushl(LL::FloatToStrExact(reg.into(), areg.into()));
+                *creg = reg;
+            } else if bf.converts_array_arg(aty, cty) {
+                // An array of numbers read as an array of strings (the database parameters,
+                // `df_from_array`, which do not change it): a copy with the numbers as exact text.
+                let reg = self.regs.stats.reg_of_ty(cty);
+                match (aty, cty) {
+                    (Ty::MapIntInt, Ty::MapIntStr) => {
+                        self.pushl(LL::MapIntIntToStrs(reg.into(), areg.into()))
+                    }
+                    (Ty::MapIntFloat, Ty::MapIntStr) => {
+                        self.pushl(LL::MapIntFloatToStrs(reg.into(), areg.into()))
+                    }
+                    (Ty::MapStrInt, Ty::MapStrStr) => {
+                        self.pushl(LL::MapStrIntToStrs(reg.into(), areg.into()))
+                    }
+                    (Ty::MapStrFloat, Ty::MapStrStr) => {
+                        self.pushl(LL::MapStrFloatToStrs(reg.into(), areg.into()))
+                    }
+                    _ => return err!("cannot pass a {:?} where a {:?} is expected", aty, cty),
+                }
                 *creg = reg;
             } else {
                 let reg = self.regs.stats.reg_of_ty(cty);
@@ -3684,11 +3710,25 @@ impl<'a, 'b> View<'a, 'b> {
             }
             Min | Max => {
                 if res_reg != UNUSED {
-                    let args = conv_regs.iter().map(|r| (*r).into()).collect();
-                    self.pushl(if *bf == Min {
-                        LL::Min(res_reg.into(), args)
-                    } else {
-                        LL::Max(res_reg.into(), args)
+                    let is_max = *bf == Max;
+                    // numbers (see `type_sig`), or text
+                    self.pushl(match res_ty {
+                        Ty::Int => {
+                            let args = conv_regs.iter().map(|r| (*r).into()).collect();
+                            LL::MinMaxInt(res_reg.into(), args, is_max)
+                        }
+                        Ty::Float => {
+                            let args = conv_regs.iter().map(|r| (*r).into()).collect();
+                            LL::MinMaxFloat(res_reg.into(), args, is_max)
+                        }
+                        _ => {
+                            let args = conv_regs.iter().map(|r| (*r).into()).collect();
+                            if is_max {
+                                LL::Max(res_reg.into(), args)
+                            } else {
+                                LL::Min(res_reg.into(), args)
+                            }
+                        }
                     })
                 }
             }
