@@ -75,7 +75,7 @@ lz4_flex = "0.14"
 bzip2 = "0.6"
 liblzma = { version = "0.4", default-features = false, features = ["static"] }
 url = "2.5"
-email_address = "0.2"
+email_address = "0.3"
 sha2 = "0.11"
 md5 = "0.8"
 crc = "3.4"
@@ -120,7 +120,7 @@ whoami = "2.1"
 shlex = "2.0"
 shell-escape = "0.1.5"
 pad = "0.1.6"
-rusqlite = { version = "0.43", features = ["bundled", "column_decltype"] }
+rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
 mysql = { version = "28.0", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 postgres = { version = "0.19", features = [
     "with-chrono-0_4",
@@ -155,11 +155,11 @@ rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.14.0"
 strsim = "0.11"
 calamine = "0.40.0"
-rust_xlsxwriter = "0.105"
+rust_xlsxwriter = "0.106"
 textwrap = { version = "0.16.4" }
-grok = { version = "2.4.1", default-features = false, features = ["fancy-regex"] }
-# explicit version of fancy-regex used by grok
-fancy-regex = "=0.14"
+# use pcre2 for grok to avoid fancy-regex version confliction
+grok = { version = "2.4.1", default-features = false, features = ["pcre2"] }
+fancy-regex = "0.21"
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { version = "0.8" }
