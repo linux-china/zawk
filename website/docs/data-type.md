@@ -75,6 +75,58 @@ strnum strnum 1 0
 `$1 == 10` is true because the field `10.0` looks like a number, while the constant `"10.0"` is compared with
 `"10"` as strings. To force a comparison, write `$1 + 0` (numeric) or `$1 ""` (string).
 
+### Numbers stored together with strings
+
+zawk gives one static type to each variable, to the values of each array and to the result of each function.
+When the same one is assigned both a number with a fraction and a string, its type is string. The number is
+then converted to text with `CONVFMT` (`%.6g` by default) when it is stored, so it keeps only **6
+significant digits**. Later arithmetic, comparisons and `printf` read the rounded value. gawk stores the
+number itself, so the results differ. Integers and other whole numbers keep all their digits (`1234567`,
+`n * 2`), and so do literals that 6 digits hold exactly (`2.5`, `0.1`).
+
+A number and a string end up in one place like this:
+
+- on the two sides of an `if`, even one that never runs, or of `?:`;
+- in one array: `row[1] = $1; row[2] = $2 * 1.08` (a field is a string);
+- in a function that returns a number or a string: `return n ? s / n : "n/a"`;
+- in a `?:` or `??` value read as a number: `printf "%.2f", (n ? s / n : "n/a")` (`print` shows it as gawk
+  does, with 6 digits).
+
+```awk
+BEGIN {
+    x = 1234567.89
+    if (0) x = "n/a"
+    printf "%.2f\n", x      # zawk: 1234570.00   gawk: 1234567.89
+}
+```
+
+A string assigned after the last read of the number does not matter:
+`x = 1234567.89; printf "%.2f\n", x; x = "n/a"` prints `1234567.89`.
+
+`zawk lint` reports these stores as **W131** (see [Tooling](tooling.md#diagnostics)). To keep every digit:
+
+- **Keep numbers and strings apart**: put the text in another variable or array, or choose it when printing.
+
+  ```awk
+  function avg(s, n) { return n ? s / n : 0 }     # always a number
+  { s += $2; n++ }
+  END { if (n) printf "%.2f\n", avg(s, n); else print "n/a" }
+  ```
+
+  ```awk
+  { name[NR] = $1; amount[NR] = $2 * 1.08 }       # not row[1] = $1; row[2] = $2 * 1.08
+  ```
+
+- **Store `sprintf("%.17g", ...)`**: 17 significant digits read back as the same number.
+
+  ```awk
+  { row[1] = $1; row[2] = sprintf("%.17g", $2 * 1.08) }
+  END { printf "%.2f\n", row[2] }                  # 1333333.32 for the line "x 1234567.89"
+  ```
+
+- **Set `CONVFMT = "%.17g"`** in `BEGIN`: every number converted to a string then has 17 digits. This also
+  changes concatenation and array subscripts: `0.1 ""` becomes `0.10000000000000001`.
+
 ## Arrays
 
 An array maps scalar keys to scalar values. Keys are strings (integer keys are stored efficiently), elements

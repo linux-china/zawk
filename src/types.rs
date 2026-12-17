@@ -707,6 +707,17 @@ pub(crate) struct TypeContext<'a, 'b> {
     call_locs: HashMap<NodeIx, crate::lexer::Loc>,
     // The location of the statement whose constraints are being generated.
     cur_loc: Option<crate::lexer::Loc>,
+    // For `lossy_stores`: where a value is stored from one node into another (an assignment, a
+    // `return`), and where a node is assigned (a version of a variable, an array element).
+    flow_locs: HashMap<(NodeIx, NodeIx), crate::lexer::Loc>,
+    def_locs: HashMap<NodeIx, crate::lexer::Loc>,
+    // Stores of float literals that 6 significant digits keep exactly (`x = 2.5`), and the nodes
+    // assigned one; the arguments of calls of user-defined functions, flowing into parameters.
+    exact_flows: HashSet<(NodeIx, NodeIx)>,
+    exact_defs: HashSet<NodeIx>,
+    param_flows: HashSet<(NodeIx, NodeIx)>,
+    // Values formatted by a numeric conversion of `printf`/`sprintf` (`%d`, `%.2f`, ...).
+    num_reads: HashSet<NodeIx>,
     // Whether a user-defined function may be instantiated for a call with untyped arguments.
     // Such an instance is shared by every call whose arguments are untyped at the time, which
     // unifies their types (e.g. arrays with int and str keys), so these calls wait for their
@@ -739,6 +750,42 @@ pub(crate) fn get_types<'a>(pc: &ProgramContext<'a, &'a str>) -> Result<TypeInfo
     TypeContext::from_prog(pc)
 }
 
+/// What holds strings where a number is stored (see [`LossyStore`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LossyTarget {
+    /// A variable, as `TypeContext::var_name` names it ("`x`", "`s` (parameter of function `f`)").
+    Var(String),
+    /// The values of an array ("`a`").
+    Array(String),
+    /// The result of a user-defined function, by name.
+    Result(String),
+    /// A value computed with a string, then read as a number (`printf "%.2f", c ? x : "n/a"`).
+    Expr,
+}
+
+/// A number stored into a variable, the values of an array or the result of a function that also
+/// holds strings (lint W131). zawk gives each of them one type, a string, so the number is
+/// converted with CONVFMT when it is stored (`(Str, Float) => FloatToStr` in `compile`) and keeps
+/// 6 significant digits, where gawk keeps the number: `x = 1234567.89; if (c) x = "n/a"` makes
+/// `x * 100` 123457000. Integers are not reported: they are converted with all their digits.
+#[derive(Clone, Debug)]
+pub(crate) struct LossyStore {
+    pub(crate) target: LossyTarget,
+    pub(crate) loc: Option<crate::lexer::Loc>,
+}
+
+/// Whether `v` is a float literal that 6 significant digits (CONVFMT's default `%.6g`) keep
+/// exactly, so storing it as text loses nothing: `2.5`, `0.1`, `1e-9`, not `1234567.89`.
+fn exact_float(v: &cfg::PrimVal) -> bool {
+    matches!(v, cfg::PrimVal::FLit(f) if format!("{:.5e}", f).parse::<f64>().ok() == Some(*f))
+}
+
+/// The [`LossyStore`]s of a program, in program order; none if it does not type check (the
+/// compilation reports that).
+pub(crate) fn lossy_stores<'a>(pc: &ProgramContext<'a, &'a str>) -> Vec<LossyStore> {
+    TypeContext::solved(pc).map_or_else(|_| Vec::new(), |tc| tc.lossy_stores())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Args<T> {
     id: T,
@@ -768,6 +815,12 @@ impl<'b, 'c> TypeContext<'b, 'c> {
             use_locs: pc.use_locs(),
             call_locs: Default::default(),
             cur_loc: None,
+            flow_locs: Default::default(),
+            def_locs: Default::default(),
+            exact_flows: Default::default(),
+            exact_defs: Default::default(),
+            param_flows: Default::default(),
+            num_reads: Default::default(),
             allow_null_args: false,
             allow_null_try: false,
         };
@@ -776,8 +829,8 @@ impl<'b, 'c> TypeContext<'b, 'c> {
             .collect();
         tc
     }
-    pub(crate) fn from_prog<'a>(pc: &ProgramContext<'a, &'a str>) -> Result<TypeInfo> {
-        use hashbrown::hash_map::Entry;
+    /// The types of the program solved and checked (the errors of `get_types`).
+    fn solved(pc: &'b ProgramContext<'c, &'c str>) -> Result<TypeContext<'b, 'c>> {
         let mut tc = TypeContext::from_pc(pc);
         // TODO: to migrate, simply iterate over the Stage variant of this and solve at the end?
         for offset in pc.main_offsets() {
@@ -809,6 +862,12 @@ impl<'b, 'c> TypeContext<'b, 'c> {
         tc.check_udf_array_args()?;
         tc.check_scalar_locals()?;
         tc.check_ssa_kinds()?;
+        Ok(tc)
+    }
+
+    pub(crate) fn from_prog<'a>(pc: &ProgramContext<'a, &'a str>) -> Result<TypeInfo> {
+        use hashbrown::hash_map::Entry;
+        let tc = TypeContext::solved(pc)?;
         let mut var_tys = HashMap::new();
         let mut func_tys = HashMap::new();
         for (Args { id, args, .. }, ix) in tc.funcs.iter() {
@@ -1371,6 +1430,208 @@ impl<'b, 'c> TypeContext<'b, 'c> {
         None
     }
 
+    fn is_scalar(&self, ix: NodeIx, ty: BaseTy) -> bool {
+        matches!(self.nw.read(ix), Some(TVar::Scalar(Some(t))) if *t == ty)
+    }
+
+    /// The stores of [`LossyStore`]: a value flows from a float node into a string node (an
+    /// assignment, a merge of the versions of a variable, a `return`, an argument), into the
+    /// values of an array of strings, or a call of a function returning a float into a string.
+    fn lossy_stores(&self) -> Vec<LossyStore> {
+        use petgraph::visit::EdgeRef;
+        let float = |ix| self.is_scalar(ix, BaseTy::Float);
+        let str_vals = |ix| {
+            matches!(
+                self.nw.read(ix),
+                Some(TVar::Map {
+                    val: Some(BaseTy::Str),
+                    ..
+                })
+            )
+        };
+        let num_reads = self.num_reads();
+        let mut seen = HashSet::new();
+        let mut res = Vec::new();
+        // A float literal that 6 significant digits keep (`x = 2.5`) loses nothing. An argument
+        // converted for a parameter is not reported either: the function uses the parameter as a
+        // string (`sub`, `getline`, ...), which converts a number with CONVFMT in gawk too.
+        let exact = |from, to| {
+            (self.exact_flows.contains(&(from, to)) && !self.flow_locs.contains_key(&(from, to)))
+                || (self.exact_defs.contains(&from) && !self.def_locs.contains_key(&from))
+                || self.whole(from)
+        };
+        for e in self.nw.graph.edge_references() {
+            let (from, to) = (e.source(), e.target());
+            let target = match &e.weight().constraint {
+                Constraint::Flows(())
+                    if float(from)
+                        && self.is_scalar(to, BaseTy::Str)
+                        && !exact(from, to)
+                        && !self.param_flows.contains(&(from, to)) =>
+                {
+                    self.store_target(to, &num_reads)
+                }
+                Constraint::ValIn(()) if float(from) && str_vals(to) && !exact(from, to) => {
+                    self.var_name(to).map(LossyTarget::Array)
+                }
+                Constraint::CallUDF(_, args, f)
+                    if self.is_scalar(to, BaseTy::Str) && self.udf_returns_float(*f, args) =>
+                {
+                    self.store_target(to, &num_reads)
+                }
+                _ => None,
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            // The statement storing it: an assignment or `return`, the builtin call computing it,
+            // the assignment of the version of a variable merged here (`x = 1.5` before `if`).
+            let loc = self
+                .flow_locs
+                .get(&(from, to))
+                .or_else(|| self.call_locs.get(&from))
+                .or_else(|| self.def_locs.get(&from))
+                .or_else(|| self.def_locs.get(&to))
+                .copied()
+                .or_else(|| self.first_use(to));
+            if seen.insert((target.clone(), loc.map(|l| l.offset()))) {
+                res.push(LossyStore { target, loc });
+            }
+        }
+        res.sort_by_key(|s| s.loc.map_or(usize::MAX, |l| l.offset()));
+        res
+    }
+
+    /// Whether the float node `ix` only holds whole numbers, which CONVFMT converts with all
+    /// their digits: a product of integers (`*` gives a float), or a node only assigned those
+    /// (`a[i] = i * i`).
+    fn whole(&self, ix: NodeIx) -> bool {
+        use petgraph::{Direction::Incoming, visit::EdgeRef};
+        let int = |n| self.is_scalar(n, BaseTy::Int);
+        let product = |n| {
+            self.nw.graph.edges_directed(n, Incoming).any(|e| {
+                matches!(&e.weight().constraint,
+                    Constraint::CallBuiltin(args, builtins::Function::Binop(ast::Binop::Mult))
+                        if args.iter().all(|a| int(*a)))
+            })
+        };
+        if product(ix) {
+            return true;
+        }
+        let mut sources = self
+            .nw
+            .graph
+            .edges_directed(ix, Incoming)
+            .filter(|e| e.source() != self.nw.base_node)
+            .peekable();
+        sources.peek().is_some()
+            && sources.all(|e| {
+                matches!(e.weight().constraint, Constraint::Flows(()))
+                    && (int(e.source()) || product(e.source()))
+            })
+    }
+
+    /// The string nodes read as numbers: formatted by a numeric conversion of `printf` or
+    /// `sprintf` (`num_reads`), or numeric arguments of a builtin (`x + 1`, `int(x)`).
+    fn num_reads(&self) -> HashSet<NodeIx> {
+        let mut res: HashSet<NodeIx> = self.num_reads.clone();
+        for edge in self.nw.graph.raw_edges() {
+            let Constraint::CallBuiltin(args, f) = &edge.weight.constraint else {
+                continue;
+            };
+            let Ok(tys) = args
+                .iter()
+                .map(|a| flatten(concrete(*self.nw.read(*a))))
+                .collect::<Result<SmallVec<_>>>()
+            else {
+                continue;
+            };
+            let Ok((expected, _)) = f.type_sig(&tys[..]) else {
+                continue;
+            };
+            for ((arg, ty), exp) in args.iter().zip(tys.iter()).zip(expected.iter()) {
+                if *ty == compile::Ty::Str && matches!(exp, compile::Ty::Int | compile::Ty::Float) {
+                    res.insert(*arg);
+                }
+            }
+        }
+        res
+    }
+
+    /// What the string node `ix` belongs to: a variable, the result of a function, or, for a
+    /// compiler temporary (the value of `c ? 1.5 : "x"`), what it is stored into, or the
+    /// temporary itself if it is read as a number (in `num_reads`). None for a temporary only
+    /// read as a string (by `print`, a concatenation, ...): awk converts the number there too.
+    fn store_target(&self, ix: NodeIx, num_reads: &HashSet<NodeIx>) -> Option<LossyTarget> {
+        use petgraph::{Direction::Outgoing, visit::EdgeRef};
+        let mut stack = vec![ix];
+        let mut visited = HashSet::new();
+        while let Some(n) = stack.pop() {
+            if !visited.insert(n) {
+                continue;
+            }
+            if visited.len() > 64 {
+                break;
+            }
+            if let Some(name) = self.var_name(n) {
+                return Some(LossyTarget::Var(name));
+            }
+            if let Some(name) = self.result_of(n) {
+                return Some(LossyTarget::Result(name));
+            }
+            if num_reads.contains(&n) {
+                return Some(LossyTarget::Expr);
+            }
+            for e in self.nw.graph.edges_directed(n, Outgoing) {
+                match e.weight().constraint {
+                    Constraint::Flows(()) if self.is_scalar(e.target(), BaseTy::Str) => {
+                        stack.push(e.target())
+                    }
+                    Constraint::ValIn(()) => {
+                        if let Some(name) = self.var_name(e.target()) {
+                            return Some(LossyTarget::Array(name));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// The name of the user-defined function whose result is the node `ix`.
+    fn result_of(&self, ix: NodeIx) -> Option<String> {
+        let (key, _) = self.funcs.iter().find(|(_, v)| **v == ix)?;
+        match &self.func_table.iter().find(|f| f.ident == key.id)?.name {
+            cfg::FunctionName::Named(name) => Some(ast::source_name(name).to_string()),
+            _ => None,
+        }
+    }
+
+    /// Whether the instance of function `f` called with `args` returns a float.
+    fn udf_returns_float(&self, f: NumTy, args: &[NodeIx]) -> bool {
+        let Some(func) = self.func_table.get(f as usize) else {
+            return false;
+        };
+        // As `get_function` normalizes the arguments: missing ones are null.
+        let mut states: SmallVec<State> = args.iter().map(|ix| *self.nw.read(*ix)).collect();
+        states.resize(func.args.len(), None);
+        let key = Args {
+            id: func.ident,
+            func_id: None,
+            args: states,
+        };
+        self.funcs
+            .get(&key)
+            .is_some_and(|ix| self.is_scalar(*ix, BaseTy::Float))
+    }
+
+    /// The first use of the variable whose type is the node `ix`.
+    fn first_use(&self, ix: NodeIx) -> Option<crate::lexer::Loc> {
+        let (key, _) = self.env.iter().find(|(_, v)| **v == ix)?;
+        self.use_locs.any.get(&key.id.low).copied()
+    }
+
     /// The name of the variable whose type is the node `ix`, if any.
     fn var_name(&self, ix: NodeIx) -> Option<String> {
         let (key, _) = self.env.iter().find(|(_, v)| **v == ix)?;
@@ -1464,6 +1725,7 @@ impl<'b, 'c> TypeContext<'b, 'c> {
             for (cfg::Arg { id, .. }, arg_node) in args.iter().zip(arg_nodes.iter().cloned()) {
                 let param_ix = view.ident_node(id);
                 view.nw.add_dep(arg_node, param_ix, Constraint::Flows(()));
+                view.param_flows.insert((arg_node, param_ix));
             }
             return ix;
         }
@@ -1486,6 +1748,7 @@ impl<'b, 'c> TypeContext<'b, 'c> {
         for (cfg::Arg { id, .. }, arg_node) in args.iter().zip(arg_nodes.iter().cloned()) {
             let ix = view.ident_node(id);
             view.nw.add_dep(arg_node, ix, Constraint::Flows(()));
+            view.param_flows.insert((arg_node, ix));
         }
         let nodes = cfg.raw_nodes();
         for bb in nodes {
@@ -1537,6 +1800,24 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
         self.nw.wl.insert(to);
     }
 
+    /// Records that `ix` is assigned `e` at the current statement (for `lossy_stores`).
+    fn def_at(&mut self, ix: NodeIx, e: &cfg::PrimExpr) {
+        if matches!(e, cfg::PrimExpr::Val(v) if exact_float(v)) {
+            self.tc.exact_defs.insert(ix);
+        } else if let Some(loc) = self.cur_loc {
+            self.tc.def_locs.entry(ix).or_insert(loc);
+        }
+    }
+
+    /// Records that the value `v` of `from` is stored into `to` at the current statement.
+    fn flow_at(&mut self, from: NodeIx, to: NodeIx, v: &cfg::PrimVal) {
+        if exact_float(v) {
+            self.tc.exact_flows.insert((from, to));
+        } else if let Some(loc) = self.cur_loc {
+            self.tc.flow_locs.entry((from, to)).or_insert(loc);
+        }
+    }
+
     fn constrain_stmt(&mut self, stmt: &cfg::PrimStmt) {
         use cfg::PrimStmt::*;
         match stmt {
@@ -1548,10 +1829,12 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
                 self.nw.add_dep(ix_ix, arr_ix, Constraint::KeyIn(()));
                 let val_ix = self.nw.add_rule(Rule::Var);
                 self.nw.add_dep(val_ix, arr_ix, Constraint::ValIn(()));
+                self.def_at(val_ix, v);
                 self.constrain_expr(v, val_ix);
             }
             AsgnVar(v, e) => {
                 let v_ix = self.ident_node(v);
+                self.def_at(v_ix, e);
                 self.constrain_expr(e, v_ix);
             }
             Return(v) => {
@@ -1563,6 +1846,7 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
                 };
                 let ret_ix = self.tc.funcs[&cur_func_key];
                 self.nw.add_dep(v_ix, ret_ix, Constraint::Flows(()));
+                self.flow_at(v_ix, ret_ix, v);
             }
             Printf(fmt, args, out) => self.printf_internal(Some(fmt), &args[..], out),
             PrintAll(args, out) => self.printf_internal(None, &args[..], out),
@@ -1598,10 +1882,17 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
             self.nw
                 .add_dep(scalar_node, fmt_node, Constraint::Flows(()));
         }
-        for a in args.iter() {
+        let strs = match fmt {
+            Some(cfg::PrimVal::StrLit(s)) => crate::uninit::printf_str_specs(s, args.len()),
+            _ => None,
+        };
+        for (i, a) in args.iter().enumerate() {
             let arg_node = self.val_node(a);
             self.nw
                 .add_dep(scalar_node, arg_node, Constraint::Flows(()));
+            if strs.as_ref().is_some_and(|s| !s[i]) {
+                self.tc.num_reads.insert(arg_node);
+            }
         }
         if let Some((out, _)) = out {
             let out_node = self.val_node(out);
@@ -1616,6 +1907,7 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
             Val(pv) => {
                 let pv_ix = self.val_node(pv);
                 self.nw.add_dep(pv_ix, to, Constraint::Flows(()));
+                self.flow_at(pv_ix, to, pv);
             }
             Phi(preds) => {
                 for (_, id) in preds.iter() {
@@ -1635,9 +1927,16 @@ impl<'b, 'c, 'd> View<'b, 'c, 'd> {
                 let str_node = self.constant(TVar::Scalar(BaseTy::Str).abs());
                 let is_scalar: State = Some(TVar::Scalar(None));
                 let scalar_node = self.constant(is_scalar);
-                for a in args {
+                let strs = match fmt {
+                    cfg::PrimVal::StrLit(s) => crate::uninit::printf_str_specs(s, args.len()),
+                    _ => None,
+                };
+                for (i, a) in args.iter().enumerate() {
                     let a_node = self.val_node(a);
                     self.nw.add_dep(scalar_node, a_node, Constraint::Flows(()));
+                    if strs.as_ref().is_some_and(|s| !s[i]) {
+                        self.tc.num_reads.insert(a_node);
+                    }
                 }
                 let fmt_node = self.val_node(fmt);
                 self.nw
