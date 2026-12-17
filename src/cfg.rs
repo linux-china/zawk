@@ -3815,12 +3815,10 @@ where
             } else if matches!(&bi, Either::Right(f)
                 if !matches!(a, Expr::PatLit(_)) && uninit::builtin_str_arg(*f, args, i))
             {
-                // `dec_*` read decimal text: a number keeps all its digits (not CONVFMT's).
-                let conv = matches!(
-                    bi,
-                    Either::Right(builtins::Function::Decimal(_) | builtins::Function::DecCmp)
-                )
-                .then_some(builtins::Function::ExactStr);
+                // Data (`dec_*` decimal text, `df_*` values, ...): a number keeps all its digits,
+                // not CONVFMT's (see `Function::exact_str_arg`).
+                let conv = matches!(&bi, Either::Right(f) if f.exact_str_arg(i))
+                    .then_some(builtins::Function::ExactStr);
                 self.convert_str_operand(a, open, conv)?
             } else if matches!(bi, Either::Right(_)) {
                 // Builtins take regex literals as patterns (split, sub, match, ...); for user

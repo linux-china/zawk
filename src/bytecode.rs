@@ -330,6 +330,10 @@ pub(crate) enum Instr<'a> {
     // min(a, b, ...) and max(a, b, ...): the smallest/largest of 2 or more items.
     Min(Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
     Max(Reg<Str<'a>>, Vec<Reg<Str<'a>>>),
+    // The same of numbers (all integers, or numbers), compared as numbers; the flag is `max`
+    // (see `math_util::pick_float`).
+    MinMaxInt(Reg<Int>, Vec<Reg<Int>>, bool),
+    MinMaxFloat(Reg<Float>, Vec<Reg<Float>>, bool),
     // bucket(x, e1, e2, ...): the 1-based index of the interval [e(i), e(i+1)) holding x, else 0.
     Bucket(Reg<Int>, Reg<Float>, Vec<Reg<Float>>),
     // row_hash(c1, c2, ...): a stable xxh64 hash of the columns (see `crypto::row_hash`).
@@ -503,6 +507,12 @@ pub(crate) enum Instr<'a> {
     JevScore(Reg<Float>, Reg<Str<'a>>, Reg<Str<'a>>, Reg<Str<'a>>),
     FromJson(Reg<runtime::StrMap<'a, Str<'a>>>, Reg<Str<'a>>),
     JsonFlatten(Reg<runtime::StrMap<'a, Str<'a>>>, Reg<Str<'a>>),
+    // A copy of an array of numbers with the numbers as exact text (`numfmt::exact_str_map`), for
+    // the builtins that read an array of strings as data.
+    MapIntIntToStrs(Reg<runtime::IntMap<Str<'a>>>, Reg<runtime::IntMap<Int>>),
+    MapIntFloatToStrs(Reg<runtime::IntMap<Str<'a>>>, Reg<runtime::IntMap<Float>>),
+    MapStrIntToStrs(Reg<runtime::StrMap<'a, Str<'a>>>, Reg<runtime::StrMap<'a, Int>>),
+    MapStrFloatToStrs(Reg<runtime::StrMap<'a, Str<'a>>>, Reg<runtime::StrMap<'a, Float>>),
     MapIntIntToJson(Reg<Str<'a>>, Reg<runtime::IntMap<Int>>),
     MapIntFloatToJson(Reg<Str<'a>>, Reg<runtime::IntMap<Float>>),
     MapIntStrToJson(Reg<Str<'a>>, Reg<runtime::IntMap<Str<'a>>>),
@@ -1370,6 +1380,22 @@ impl<'a> Instr<'a> {
                 dst.accum(&mut f);
                 src.accum(&mut f);
             }
+            MapIntIntToStrs(dst, arr) => {
+                dst.accum(&mut f);
+                arr.accum(&mut f);
+            }
+            MapIntFloatToStrs(dst, arr) => {
+                dst.accum(&mut f);
+                arr.accum(&mut f);
+            }
+            MapStrIntToStrs(dst, arr) => {
+                dst.accum(&mut f);
+                arr.accum(&mut f);
+            }
+            MapStrFloatToStrs(dst, arr) => {
+                dst.accum(&mut f);
+                arr.accum(&mut f);
+            }
             MapIntIntToJson(dst, arr) => {
                 dst.accum(&mut f);
                 arr.accum(&mut f);
@@ -1543,6 +1569,18 @@ impl<'a> Instr<'a> {
                 arr.accum(&mut f);
             }
             Max(dst, args) | Min(dst, args) | DfStr(_, dst, args) => {
+                dst.accum(&mut f);
+                for a in args {
+                    a.accum(&mut f);
+                }
+            }
+            MinMaxInt(dst, args, _) => {
+                dst.accum(&mut f);
+                for a in args {
+                    a.accum(&mut f);
+                }
+            }
+            MinMaxFloat(dst, args, _) => {
                 dst.accum(&mut f);
                 for a in args {
                     a.accum(&mut f);

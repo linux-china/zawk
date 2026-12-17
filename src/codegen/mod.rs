@@ -518,6 +518,10 @@ pub(crate) trait CodeGenerator: Backend {
     /// `math_util::min`).
     fn min_max_n(&mut self, dst: &StrReg, args: &[StrReg], is_max: bool) -> Result<()>;
 
+    /// The same for numbers: `args` and `dst` are all integers or all floats, compared as numbers
+    /// as `math_util::pick_int`/`pick_float` compare them.
+    fn min_max_num_n(&mut self, dst: Ref, args: &[Ref], is_max: bool) -> Result<()>;
+
     /// Stores in `dst` the 1-based index of the interval of `edges` holding `x`, 0 if none (see
     /// `math_util::bucket`).
     fn bucket_n(&mut self, dst: &IntReg, x: &FloatReg, edges: &[FloatReg]) -> Result<()>;
@@ -1585,6 +1589,10 @@ pub(crate) trait CodeGenerator: Backend {
             }
             FromJson(dst, src) => self.unop(intrinsic!(from_json), dst, src),
             JsonFlatten(dst, src) => self.unop(intrinsic!(json_flatten), dst, src),
+            MapIntIntToStrs(dst, arr) => self.unop(intrinsic!(map_int_int_to_strs), dst, arr),
+            MapIntFloatToStrs(dst, arr) => self.unop(intrinsic!(map_int_float_to_strs), dst, arr),
+            MapStrIntToStrs(dst, arr) => self.unop(intrinsic!(map_str_int_to_strs), dst, arr),
+            MapStrFloatToStrs(dst, arr) => self.unop(intrinsic!(map_str_float_to_strs), dst, arr),
             MapIntIntToJson(dst, arr) => self.unop(intrinsic!(map_int_int_to_json), dst, arr),
             MapIntFloatToJson(dst, arr) => self.unop(intrinsic!(map_int_float_to_json), dst, arr),
             MapIntStrToJson(dst, arr) => self.unop(intrinsic!(map_int_str_to_json), dst, arr),
@@ -2068,6 +2076,14 @@ pub(crate) trait CodeGenerator: Backend {
             }
             Min(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ false),
             Max(dst, args) => self.min_max_n(dst, &args[..], /*is_max=*/ true),
+            MinMaxInt(dst, args, is_max) => {
+                let args: Vec<Ref> = args.iter().map(|a| a.reflect()).collect();
+                self.min_max_num_n(dst.reflect(), &args, *is_max)
+            }
+            MinMaxFloat(dst, args, is_max) => {
+                let args: Vec<Ref> = args.iter().map(|a| a.reflect()).collect();
+                self.min_max_num_n(dst.reflect(), &args, *is_max)
+            }
             Bucket(dst, x, edges) => self.bucket_n(dst, x, &edges[..]),
             RowHash(dst, args) => self.row_hash_n(dst, &args[..]),
             DfStr(op, dst, args) => self.df_n(op.code(), dst.reflect(), &args[..]),

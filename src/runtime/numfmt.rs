@@ -382,6 +382,45 @@ pub(crate) fn f32_to_text(f: f32) -> String {
     text.strip_suffix(".0").unwrap_or(text).to_string()
 }
 
+/// `arr` with its numbers as text, floats in their [`float_to_text`] form: for the builtins that
+/// read an array of strings as data (the parameters of `sqlite_query` & co., `df_from_array`), so
+/// that `p[1] = 1234567.89` reaches them with all of its digits, not as CONVFMT's `1.23457e+06`.
+pub(crate) fn exact_str_map<'a, K, V>(
+    arr: &crate::runtime::SharedMap<K, V>,
+    text: impl Fn(&V) -> String,
+) -> crate::runtime::SharedMap<K, crate::runtime::Str<'a>>
+where
+    K: std::hash::Hash + Eq + Clone + crate::runtime::Detach,
+{
+    let res = crate::runtime::SharedMap::default();
+    arr.iter(|it| {
+        for (k, v) in it {
+            res.insert(k.clone(), crate::runtime::Str::from(text(v)));
+        }
+    });
+    res
+}
+
+/// [`exact_str_map`] of an array of integers.
+pub(crate) fn exact_str_map_int<'a, K>(
+    arr: &crate::runtime::SharedMap<K, crate::runtime::Int>,
+) -> crate::runtime::SharedMap<K, crate::runtime::Str<'a>>
+where
+    K: std::hash::Hash + Eq + Clone + crate::runtime::Detach,
+{
+    exact_str_map(arr, |i| itoa::Buffer::new().format(*i).to_string())
+}
+
+/// [`exact_str_map`] of an array of floats.
+pub(crate) fn exact_str_map_float<'a, K>(
+    arr: &crate::runtime::SharedMap<K, Float>,
+) -> crate::runtime::SharedMap<K, crate::runtime::Str<'a>>
+where
+    K: std::hash::Hash + Eq + Clone + crate::runtime::Detach,
+{
+    exact_str_map(arr, |f| float_to_text(*f))
+}
+
 /// Convert a number to a string (e.g. for concatenation or array subscripts), using CONVFMT.
 pub(crate) fn number_to_string(f: Float) -> String {
     with_number_bytes(f, false, |bs| String::from_utf8_lossy(bs).into_owned())
@@ -390,6 +429,27 @@ pub(crate) fn number_to_string(f: Float) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_str_maps_keep_all_digits() {
+        use crate::runtime::{IntMap, Str, StrMap};
+        let floats: IntMap<Float> = IntMap::default();
+        floats.insert(1, 1234567.89);
+        floats.insert(3, 0.1 + 0.2);
+        floats.insert(7, 2.0);
+        let strs = exact_str_map_float(&floats);
+        let text = |k| strs.get(&k).as_str().to_string();
+        assert_eq!(strs.len(), 3);
+        assert_eq!(text(1), "1234567.89");
+        assert_eq!(text(3), "0.30000000000000004");
+        assert_eq!(text(7), "2");
+        let ints: StrMap<crate::runtime::Int> = StrMap::default();
+        ints.insert(Str::from("big"), 9007199254740993);
+        ints.insert(Str::from("neg"), -5);
+        let strs = exact_str_map_int(&ints);
+        assert_eq!(strs.get(&Str::from("big")).as_str(), "9007199254740993");
+        assert_eq!(strs.get(&Str::from("neg")).as_str(), "-5");
+    }
 
     #[test]
     fn formats() {

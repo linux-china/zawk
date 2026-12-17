@@ -30,6 +30,32 @@ pub fn max(items: &[&str]) -> String {
     pick(items, Ordering::Greater)
 }
 
+/// `min`/`max` of numbers (every argument an integer or a float, see `Function::type_sig`): the
+/// smallest (largest with `is_max`) value, unchanged. On ties the earliest item wins, and a NaN
+/// is only the result when every item is one. The JIT emits the same comparisons inline.
+pub fn pick_float(items: &[Float], is_max: bool) -> Float {
+    let mut best = items.first().copied().unwrap_or(0.0);
+    for &x in items.iter().skip(1) {
+        let better = if is_max { x > best } else { x < best };
+        if better || best.is_nan() {
+            best = x;
+        }
+    }
+    best
+}
+
+/// [`pick_float`] for integers.
+pub fn pick_int(items: &[Int], is_max: bool) -> Int {
+    let mut best = items.first().copied().unwrap_or(0);
+    for &x in items.iter().skip(1) {
+        let better = if is_max { x > best } else { x < best };
+        if better {
+            best = x;
+        }
+    }
+    best
+}
+
 /// The 1-based index of the interval `[edges[i-1], edges[i])` holding `x`, or 0 if `x` is in none
 /// of them (below the first edge, at or above the last one, or NaN). Edges are expected in
 /// ascending order; the first matching interval wins.
@@ -1052,6 +1078,26 @@ mod tests {
         assert_eq!(flags("{a,好").len(), 0);
         assert_eq!(flags("x{a}").len(), 0);
         assert_eq!(flags("{}").len(), 0);
+    }
+
+    #[test]
+    fn pick_numbers() {
+        assert_eq!(pick_float(&[1234567.81, 1234567.89], false), 1234567.81);
+        assert_eq!(pick_float(&[1234567.81, 1234567.89], true), 1234567.89);
+        assert_eq!(pick_float(&[3.0, -1.5, 2.0], false), -1.5);
+        // ties keep the earliest item (-0 and 0 are equal)
+        assert!(pick_float(&[-0.0, 0.0], true).is_sign_negative());
+        assert!(pick_float(&[0.0, -0.0], false).is_sign_positive());
+        // a NaN gives way to any other item, wherever it is
+        assert_eq!(pick_float(&[f64::NAN, 1.0], true), 1.0);
+        assert_eq!(pick_float(&[1.0, f64::NAN], true), 1.0);
+        assert_eq!(pick_float(&[2.0, f64::NAN, 1.0], false), 1.0);
+        assert!(pick_float(&[f64::NAN, f64::NAN], false).is_nan());
+        assert_eq!(pick_float(&[f64::INFINITY, 5.0], true), f64::INFINITY);
+        // integers past 2^53 stay exact
+        assert_eq!(pick_int(&[9007199254740993, 9007199254740992], true), 9007199254740993);
+        assert_eq!(pick_int(&[3, -7, 5], false), -7);
+        assert_eq!(pick_int(&[Int::MIN, Int::MAX], true), Int::MAX);
     }
 
     #[test]

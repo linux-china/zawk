@@ -1089,14 +1089,14 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "min",
         MATH,
         "min(a: any, b: any, rest: any...) -> any",
-        "Smallest of 2 or more values: as numbers if all are numeric, else as texts.",
+        "Smallest of 2 or more values: numbers stay numbers (all digits); with text, compared as texts if any is not numeric.",
         "min(1, 2, 3, 4)",
     ),
     d(
         "max",
         MATH,
         "max(a: any, b: any, rest: any...) -> any",
-        "Largest of 2 or more values: as numbers if all are numeric, else as texts.",
+        "Largest of 2 or more values: numbers stay numbers (all digits); with text, compared as texts if any is not numeric.",
         r#"max("A", "B")"#,
     ),
     d(

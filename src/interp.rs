@@ -1944,6 +1944,22 @@ impl<'a, LR: LineReader> Interp<'a, LR> {
                         let dst = *dst;
                         *self.get_mut(dst) = Str::from(runtime::json::map_int_int_to_json(arr));
                     }
+                    MapIntIntToStrs(dst, arr) => {
+                        let res = runtime::numfmt::exact_str_map_int(self.get(*arr));
+                        *self.get_mut(*dst) = res;
+                    }
+                    MapIntFloatToStrs(dst, arr) => {
+                        let res = runtime::numfmt::exact_str_map_float(self.get(*arr));
+                        *self.get_mut(*dst) = res;
+                    }
+                    MapStrIntToStrs(dst, arr) => {
+                        let res = runtime::numfmt::exact_str_map_int(self.get(*arr));
+                        *self.get_mut(*dst) = res;
+                    }
+                    MapStrFloatToStrs(dst, arr) => {
+                        let res = runtime::numfmt::exact_str_map_float(self.get(*arr));
+                        *self.get_mut(*dst) = res;
+                    }
                     MapIntFloatToJson(dst, arr) => {
                         let arr = self.get(*arr);
                         let dst = *dst;
@@ -2397,6 +2413,22 @@ impl<'a, LR: LineReader> Interp<'a, LR> {
                     Min(dst, args) => {
                         let res = self.pick_str(args, runtime::math_util::min);
                         *index_mut(&mut self.strs, dst) = Str::from(res);
+                    }
+                    MinMaxInt(dst, args, is_max) => {
+                        let items = args
+                            .iter()
+                            .map(|a| *index(&self.ints, a))
+                            .collect::<smallvec::SmallVec<[Int; 8]>>();
+                        *index_mut(&mut self.ints, dst) =
+                            runtime::math_util::pick_int(&items, *is_max);
+                    }
+                    MinMaxFloat(dst, args, is_max) => {
+                        let items = args
+                            .iter()
+                            .map(|a| *index(&self.floats, a))
+                            .collect::<smallvec::SmallVec<[Float; 8]>>();
+                        *index_mut(&mut self.floats, dst) =
+                            runtime::math_util::pick_float(&items, *is_max);
                     }
                     Max(dst, args) => {
                         let res = self.pick_str(args, runtime::math_util::max);

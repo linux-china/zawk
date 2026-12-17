@@ -71,7 +71,7 @@ tan(x); asin(x); acos(x)   # radians
 pi()                       # 3.14159...
 sign(-3.5)                 # -1, 0 or 1
 log2(8); log10(100)
-min(1, 2, 3); max("A", "B")
+min(1, 2, 3); max("A", "B") # numbers stay numbers with all their digits; any text: compared as text
 bucket(15, 0, 10, 20, 30)  # 2: index (from 1) of [0,10), [10,20), [20,30) holding x; 0 if none
 intdiv0(7, 0)              # 0 instead of a fatal division by zero
 float("11.2"); int("11")

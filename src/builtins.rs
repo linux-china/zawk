@@ -991,13 +991,12 @@ impl Function {
             | Function::MysqlExecute
             | Function::PgQuery
             | Function::PgExecute => {
-                let map = ctx.constant(
-                    Map {
-                        key: BaseTy::Int,
-                        val: BaseTy::Str,
-                    }
-                    .abs(),
-                );
+                // Only the keys: an array of numbers stays one, and reaches the database with all
+                // the digits of its values (see `exact_str_map`), not as CONVFMT text.
+                let map = ctx.constant(Some(Map {
+                    key: Some(BaseTy::Int),
+                    val: None,
+                }));
                 ctx.nw.add_dep(map, args[2], Constraint::Flows(()));
             }
             // The arrays the DataFrame functions fill: `arr[1..n]` or `arr[column name]`.
@@ -1023,15 +1022,13 @@ impl Function {
                 ctx.nw
                     .add_dep(map, args[args.len() - 1], Constraint::Flows(()));
             }
-            // The array read by df_from_array.
+            // The array read by df_from_array: string keys, values of any type (as for the
+            // database parameters above).
             Function::DfFromArray => {
-                let map = ctx.constant(
-                    Map {
-                        key: BaseTy::Str,
-                        val: BaseTy::Str,
-                    }
-                    .abs(),
-                );
+                let map = ctx.constant(Some(Map {
+                    key: Some(BaseTy::Str),
+                    val: None,
+                }));
                 ctx.nw.add_dep(map, args[0], Constraint::Flows(()));
             }
             // `arr[n, "start"]` and `arr[n, "length"]` are string keys.
@@ -1203,8 +1200,20 @@ impl Function {
                 Int,
             ),
             LastPart => (smallvec![Str, Str], Str),
-            // Any number of items (at least 2, checked in `cfg`), compared together.
-            Min | Max => (smallvec![Str; incoming.len()], Str),
+            // Any number of items (at least 2, checked in `cfg`), compared together. Numbers stay
+            // numbers (an unassigned variable is 0), so `min(1234567.81, 1234567.89)` keeps every
+            // digit and `print` uses OFMT; with a string among them, all of them are compared as
+            // text (`math_util::min`), numbers converted with CONVFMT. As `step` computes it.
+            Min | Max => {
+                let n = incoming.len();
+                if incoming.iter().all(|t| matches!(t, Int | Null)) {
+                    (smallvec![Int; n], Int)
+                } else if incoming.iter().all(|t| matches!(t, Int | Float | Null)) {
+                    (smallvec![Float; n], Float)
+                } else {
+                    (smallvec![Str; n], Str)
+                }
+            }
             // bucket(x, e1, e2, ...): x and 2 or more edges (checked in `cfg`), all numbers.
             Bucket => (smallvec![Float; incoming.len()], Int),
             // row_hash(c1, c2, ...): 1 or more columns (checked in `cfg`), hashed as text.
@@ -1534,6 +1543,43 @@ impl Function {
     /// Whether argument `i` of a call with `nargs` arguments is converted to a string: a number
     /// passed there becomes its string form, so an uninitialized one must be "" rather than "0"
     /// (see `uninit`). Determined from `type_sig`, with numbers for the scalar arguments.
+    /// Whether a number passed as argument `i` keeps all of its digits (its shortest round-trip
+    /// form, as `ExactStr` writes it) instead of being converted with CONVFMT (`%.6g`): the
+    /// arguments these builtins store or pass on as data, where `1234567.89` must not become
+    /// `1.23457e+06`. Keys stay CONVFMT text, as array subscripts are (`kv_get(ns, 0.1)` finds
+    /// what `kv_put(ns, 0.1, v)` stored and `a[0.1]` would use).
+    pub(crate) fn exact_str_arg(&self, i: usize) -> bool {
+        use Function::*;
+        match self {
+            Decimal(_) | DecCmp | Df(_) | RowHash => true,
+            // the value: kv_put(ns, key, value), json_set(json, path, value)
+            KvPut | JsonSet => i == 2,
+            _ => false,
+        }
+    }
+
+    /// Whether an array of type `from`, passed where this builtin expects an array of type `to`,
+    /// is converted (a copy with its numbers as exact text, see `numfmt::exact_str_map`) rather
+    /// than refused: the builtins that only read an array of strings as data (the parameters of
+    /// the database functions, `df_from_array`).
+    pub(crate) fn converts_array_arg(&self, from: compile::Ty, to: compile::Ty) -> bool {
+        use {Function::*, compile::Ty};
+        matches!(
+            self,
+            SqliteQuery
+                | SqliteExecute
+                | MysqlQuery
+                | MysqlExecute
+                | PgQuery
+                | PgExecute
+                | DfFromArray
+        ) && matches!(
+            (from, to),
+            (Ty::MapIntInt | Ty::MapIntFloat, Ty::MapIntStr)
+                | (Ty::MapStrInt | Ty::MapStrFloat, Ty::MapStrStr)
+        )
+    }
+
     pub(crate) fn str_param(&self, i: usize, nargs: usize) -> bool {
         use compile::Ty;
         if i >= nargs || self.array_params().contains(&i) {
@@ -1723,7 +1769,22 @@ impl Function {
                 _ => Ok(Scalar(BaseTy::Int).abs()),
             },
             Binop(Plus) | Binop(Minus) | Binop(Mod) => Ok(step_arith(&args[0], &args[1])),
-            Min | Max => Ok(Scalar(BaseTy::Str).abs()),
+            // Int, then Float, then Str (see `type_sig`): an argument not known yet is no number
+            // that would change the result.
+            Min | Max => {
+                let mut res = BaseTy::Int;
+                for a in args {
+                    match a {
+                        None | Some(Scalar(None | Some(BaseTy::Null | BaseTy::Int))) => {}
+                        Some(Scalar(Some(BaseTy::Float))) => res = BaseTy::Float,
+                        _ => {
+                            res = BaseTy::Str;
+                            break;
+                        }
+                    }
+                }
+                Ok(Scalar(res).abs())
+            }
             Bucket | RowHash => Ok(Scalar(BaseTy::Int).abs()),
             Rand | Binop(Div) | Binop(Pow) | Binop(Mult) => Ok(Scalar(BaseTy::Float).abs()),
             Setcol => Ok(Scalar(BaseTy::Null).abs()),

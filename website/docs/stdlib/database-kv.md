@@ -45,6 +45,11 @@ zawk -i csv -H '
   { p[1] = $1; p[2] = $2; sqlite_execute("app.db", "insert into users values(?, ?)", p) }' users.csv
 ```
 
+A number keeps all of its digits: with `p[1] = $2 * 1.08`, `p[1]` is bound as `1333333.3212`, not as `CONVFMT`'s
+`1.33333e+06` (an array holding only numbers stays an array of numbers, read as their exact text; SQLite binds
+such a value as an integer or a real). The value of `kv_put` and of `json_set` keeps all of its digits too; the key of
+`kv_put`/`kv_get` is text as an array subscript is (`CONVFMT`), so the same number finds the same key.
+
 Placeholders: `?` (or `?1`) for SQLite, `?` for MySQL, `$1`, `$2`... for PostgreSQL. PostgreSQL converts the
 text values to the inferred parameter types (bool, integers, numeric, json, uuid, date/time...), with an empty
 value as NULL for non-text types.

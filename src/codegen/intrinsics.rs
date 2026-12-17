@@ -337,6 +337,10 @@ pub(crate) fn register_all(cg: &mut impl Backend) -> Result<()> {
         jev_score(str_ref_ty, str_ref_ty, str_ref_ty) -> float_ty;
         [ReadOnly] from_json(str_ref_ty) -> map_ty;
         [ReadOnly] json_flatten(str_ref_ty) -> map_ty;
+        [ReadOnly] map_int_int_to_strs(map_ty) -> map_ty;
+        [ReadOnly] map_int_float_to_strs(map_ty) -> map_ty;
+        [ReadOnly] map_str_int_to_strs(map_ty) -> map_ty;
+        [ReadOnly] map_str_float_to_strs(map_ty) -> map_ty;
         [ReadOnly] map_int_int_to_json(map_ty) -> str_ty;
         [ReadOnly] map_int_float_to_json(map_ty) -> str_ty;
         [ReadOnly] map_int_str_to_json(map_ty) -> str_ty;
@@ -2982,6 +2986,26 @@ pub(crate) unsafe extern "C" fn map_int_int_to_json(arr: *mut c_void) -> U128 {
         mem::transmute::<Str, U128>(Str::from(json_text))
     })
 }
+
+/// An array of numbers as an array of strings, the numbers as exact text (see
+/// `numfmt::exact_str_map`).
+macro_rules! exact_str_map_fn {
+    ($name:ident, $from:ty, $to:ty, $conv:ident) => {
+        pub(crate) unsafe extern "C" fn $name(arr: *mut c_void) -> *mut c_void {
+            guard_panic(stringify!($name), || {
+                let arr = mem::transmute::<*mut c_void, $from>(arr);
+                let res: $to = runtime::numfmt::$conv(&arr);
+                mem::forget(arr);
+                mem::transmute::<$to, *mut c_void>(res)
+            })
+        }
+    };
+}
+
+exact_str_map_fn!(map_int_int_to_strs, IntMap<Int>, IntMap<Str>, exact_str_map_int);
+exact_str_map_fn!(map_int_float_to_strs, IntMap<Float>, IntMap<Str>, exact_str_map_float);
+exact_str_map_fn!(map_str_int_to_strs, StrMap<Int>, StrMap<Str>, exact_str_map_int);
+exact_str_map_fn!(map_str_float_to_strs, StrMap<Float>, StrMap<Str>, exact_str_map_float);
 
 pub(crate) unsafe extern "C" fn map_int_float_to_json(arr: *mut c_void) -> U128 {
     guard_panic(stringify!(map_int_float_to_json), || {

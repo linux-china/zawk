@@ -407,6 +407,10 @@ pub(crate) mod boilerplate {
             Variant(dst, text) => f(dst.into(), Some(text.into())),
             Func(dst, text) => f(dst.into(), Some(text.into())),
             FromJson(dst, src) | JsonFlatten(dst, src) => f(dst.into(), Some(src.into())),
+            MapIntIntToStrs(dst, arr) => f(dst.into(), Some(arr.into())),
+            MapIntFloatToStrs(dst, arr) => f(dst.into(), Some(arr.into())),
+            MapStrIntToStrs(dst, arr) => f(dst.into(), Some(arr.into())),
+            MapStrFloatToStrs(dst, arr) => f(dst.into(), Some(arr.into())),
             MapIntIntToJson(dst, arr) => f(dst.into(), Some(arr.into())),
             MapIntFloatToJson(dst, arr) => f(dst.into(), Some(arr.into())),
             MapIntStrToJson(dst, arr) => f(dst.into(), Some(arr.into())),
@@ -741,6 +745,16 @@ pub(crate) mod boilerplate {
                 f(dst.into(), Some(locale.into()));
             }
             Max(dst, args) | Min(dst, args) => {
+                for x in args {
+                    f(dst.into(), Some(x.into()));
+                }
+            }
+            MinMaxInt(dst, args, _) => {
+                for x in args {
+                    f(dst.into(), Some(x.into()));
+                }
+            }
+            MinMaxFloat(dst, args, _) => {
                 for x in args {
                     f(dst.into(), Some(x.into()));
                 }

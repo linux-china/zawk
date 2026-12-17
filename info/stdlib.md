@@ -878,9 +878,9 @@ catches them). See [website/docs/stdlib/dataframe.md](../website/docs/stdlib/dat
 
 * `df_read(path[, format[, options]])`: csv, tsv, json, jsonl, parquet, avro, xlsx (`book.xlsx#Sheet2`), markdown, `sqlite://db#table`, `mysql://`, `postgres://`, http(s), s3, compressed files; options `infer_types=1;header=0;limit=N;columns=a,b`. CSV/TSV values stay strnum text unless `infer_types=1`. CSV/TSV (also when sniffed from the content) are split as `-i csv -H` / `-i tsv -H` split them (lenient quotes: `"say "hi" now",x` reads `say "hi" now` and `x`; non-UTF-8 bytes kept).
 * `df_new("name,age:int,city")`: an empty table (`:TYPE` as for `-o parquet`)
-* `df_append(d, v1, v2, ...)`: append a row, returns the row count
+* `df_append(d, v1, v2, ...)`: append a row, returns the row count; a number keeps all of its digits (`1234567.89`, not `CONVFMT`'s `1.23457e+06`), also as the value of an `@name` parameter of `df_filter`/`df_mutate`; in a column without a type it is that text (declare `x:double` to have it printed with `OFMT`)
 * `df_append_record(d)`: append `$1..$NF` (columns from the `-H` header)
-* `df_from_array(arr[, "key,value"])`: the keys and values of an array, sorted by key (the two names must differ: `"k,k"` is an error)
+* `df_from_array(arr[, "key,value"])`: the keys and values of an array, sorted by key (the two names must differ: `"k,k"` is an error); an array of numbers (`count[$1]++`) stays one, its values are read with all of their digits
 
 ```awk
 BEGIN { d = df_new("city,amount:float") }
@@ -1026,7 +1026,13 @@ dec_cmp("1.10", "1.1")             # 0; -1 or 1 when the first is smaller or gre
 
 * Takes one or more arguments and returns the smallest/largest one, unchanged (`max(" 5", 10)` is `10`,
   `max("0x20", 10)` is `0x20`). On ties the earliest argument wins; no arguments give `""`.
-* If every argument looks like a number, they compare as numbers; otherwise all of them compare as strings.
+* When every argument is a number (a numeric constant or the result of arithmetic, not a field or other text), the
+  result is that number with all of its digits: `min(1234567.81, 1234567.89) * 100` is `123456781`, `print` writes it
+  with `OFMT`, and `if (max(0, 0))` is false. An unassigned variable among numbers is `0`, so start a running maximum
+  of computed values with the first one (`m = NR == 1 ? x : max(m, x)`); `max(m, $3)` with a field compares text. A
+  NaN gives way to any other number.
+* If every argument looks like a number, they compare as numbers; otherwise all of them compare as strings, and a
+  number argument is converted with `CONVFMT` first (write `$1 + 0` to compare a field with computed numbers as numbers).
   "Looks like a number" follows the same strnum rules as comparisons: surrounding blanks are allowed, hex such as
   `0x20` is 32, and signed `+inf`/`-inf`/`+nan`/`-nan` are numbers, but a bare `inf`, `nan` or `infinity` is a string
   (so `min("inf", 10, 9)` compares as strings and is `10`).
