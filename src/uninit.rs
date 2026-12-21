@@ -14,6 +14,11 @@
 //! did not exist. A user-defined function whose result is read as a string, and that may return
 //! without a value, gets a flag `%ret:f` that tells whether its last call returned one.
 //!
+//! The value such a function returns is read as a string too: a global variable it returns
+//! (`function get() { return cache }`) is tracked as if it were copied, and the function gets the
+//! flag `%ret:f`, which `return` sets from the flag of the variable, from whether the returned
+//! element of an array exists, or from the flag of the function whose result it returns.
+//!
 //! Variables that may be assigned in other ways (getline, sub/gsub, for-in, -v) are left alone,
 //! as are function parameters.
 use crate::arena::Arena;
@@ -188,6 +193,19 @@ fn numeric_builtin(f: Function) -> bool {
     )
 }
 
+/// The values `e` may have: the branches of a conditional `c ? t : f`, recursively, or `e`
+/// itself. `x = c ? t : f` and `return c ? t : f` are converted as `c ? (x = t) : (x = f)` and
+/// `if (c) return t; else return f` when they record a flag (see `cfg`).
+fn ite_leaves<'a, 'b, I>(e: &'a Expr<'a, 'b, I>, out: &mut Vec<&'a Expr<'a, 'b, I>>) {
+    match e {
+        Expr::ITE(_, t, f) => {
+            ite_leaves(t, out);
+            ite_leaves(f, out);
+        }
+        _ => out.push(e),
+    }
+}
+
 #[derive(Clone)]
 enum Target<I> {
     Var(I),
@@ -326,20 +344,10 @@ where
         } else {
             return;
         };
-        // `x = c ? t : f` assigns `t` or `f` (see `cfg`, which converts it as
-        // `c ? (x = t) : (x = f)`): record each branch as an assignment of its own.
-        fn leaves<'a, 'b, I>(e: &'a Expr<'a, 'b, I>, out: &mut Vec<&'a Expr<'a, 'b, I>>) {
-            match e {
-                Expr::ITE(_, t, f) => {
-                    leaves(t, out);
-                    leaves(f, out);
-                }
-                _ => out.push(e),
-            }
-        }
+        // `x = c ? t : f` assigns `t` or `f`: record each branch as an assignment of its own.
         if let Some(rhs) = rhs {
             let mut rhss = Vec::new();
-            leaves(rhs, &mut rhss);
+            ite_leaves(rhs, &mut rhss);
             for rhs in rhss {
                 self.assigns.push((target.clone(), rhs, params));
             }
@@ -593,7 +601,14 @@ where
             Return(e) => {
                 let cur_fn = self.cur_fn.clone();
                 match (e, cur_fn) {
-                    (Some(e), Some(f)) => self.returns.push((f, e, params)),
+                    // `return c ? t : f` returns `t` or `f`: record each branch on its own.
+                    (Some(e), Some(f)) => {
+                        let mut vals = Vec::new();
+                        ite_leaves(e, &mut vals);
+                        for e in vals {
+                            self.returns.push((f.clone(), e, params));
+                        }
+                    }
                     (None, Some(f)) => {
                         self.bare_return_funcs.insert(f);
                     }
@@ -638,6 +653,17 @@ where
             }
             _ => self.is_num(e, params),
         }
+    }
+
+    /// Whether the global variable `v` (assigned, or copied into one read as a string) gets an
+    /// "assigned" flag. A variable also assigned (scalar) strings is tracked too: the flag is set
+    /// by every assignment, so its reads before the first one are "" whatever later values are.
+    fn tracked_var(&self, v: &I) -> bool {
+        ((self.str_vars.contains(v)
+            && !self.untracked_vars.contains(v)
+            && !self.nonscalar_vars.contains(v))
+            || self.typeof_vars.contains(v))
+            && !self.array_vars.contains(v)
     }
 
     /// Disqualify the variables and arrays assigned values that may not be numbers, until no
@@ -709,18 +735,47 @@ where
         a.stmt(s, &[]);
     }
     a.solve();
-    // A variable copied into one read as a string (`c = b`) is read as a string too. A copied
-    // variable that is never assigned is tracked as well (its flag stays unset), so that a copy
-    // whose static type is a number (`c = 0 ? 3 : b`) is uninitialized too.
+    // Values read as strings because another one is, until no more change:
+    // - a variable copied into one read as a string (`c = b`). A copied variable that is never
+    //   assigned is tracked as well (its flag stays unset), so that a copy whose static type is a
+    //   number (`c = 0 ? 3 : b`) is uninitialized too;
+    // - the result of a function assigned to a tracked variable (`c = get()`);
+    // - the value returned by a function whose result is read as a string: a global variable
+    //   (tracked as a copied one), an element of a global array or the result of another function
+    //   (`function get() { return cache }`).
     let mut copied: HashSet<I> = HashSet::new();
     loop {
         let mut changed = false;
         for (target, rhs, params) in a.assigns.iter() {
-            if let (Target::Var(v), Some(y)) = (target, a.global_var(rhs, params))
-                && a.str_vars.contains(v) {
-                    changed |= a.str_vars.insert(y.clone());
-                    copied.insert(y);
-                }
+            let Target::Var(v) = target else { continue };
+            if let Some(y) = a.global_var(rhs, params)
+                && a.str_vars.contains(v)
+            {
+                changed |= a.str_vars.insert(y.clone());
+                copied.insert(y);
+            }
+            // An assignment target is in `assigned_vars`: `tracked_var` is whether it is in `vars`.
+            if let Expr::Call(Either::Left(f), _) = rhs
+                && a.udfs.contains(f)
+                && a.tracked_var(v)
+            {
+                changed |= a.str_funcs.insert(f.clone());
+            }
+        }
+        for (f, e, params) in a.returns.iter() {
+            if !a.str_funcs.contains(f) {
+                continue;
+            }
+            if let Some(y) = a.global_var(e, params) {
+                changed |= a.str_vars.insert(y.clone());
+                copied.insert(y);
+            } else if let Some(m) = a.global_map(e, params) {
+                changed |= a.str_maps.insert(m);
+            } else if let Expr::Call(Either::Left(g), _) = e
+                && a.udfs.contains(g)
+            {
+                changed |= a.str_funcs.insert(g.clone());
+            }
         }
         if !changed {
             break;
@@ -730,36 +785,21 @@ where
         .assigned_vars
         .iter()
         .chain(copied.iter().filter(|y| !a.assigned_vars.contains(*y)))
-        .filter(|v| {
-            // A variable also assigned (scalar) strings is tracked too: the flag is set by every
-            // assignment, so its reads before the first one are "" whatever later values are.
-            ((a.str_vars.contains(*v)
-                && !a.untracked_vars.contains(*v)
-                && !a.nonscalar_vars.contains(*v))
-                || a.typeof_vars.contains(*v))
-                && !a.array_vars.contains(*v)
-        })
+        .filter(|v| a.tracked_var(v))
         .map(|v| {
             let flag: &'a str = arena.alloc_str(&format!("%def:{}", v));
             (v.clone(), I::from(flag))
         })
         .collect();
-    // A tracked variable assigned an array element or the result of a function reads the
-    // element or the result as a string.
+    // A tracked variable assigned an array element reads the element as a string.
     for (target, rhs, _) in a.assigns.iter() {
-        match (target, rhs) {
-            (Target::Var(v), Expr::Index(Expr::Var(m), _)) if vars.contains_key(v) => {
-                a.str_maps.insert(m.clone());
-            }
-            (Target::Var(v), Expr::Call(Either::Left(f), _))
-                if vars.contains_key(v) && a.udfs.contains(f) =>
-            {
-                a.str_funcs.insert(f.clone());
-            }
-            _ => {}
+        if let (Target::Var(v), Expr::Index(Expr::Var(m), _)) = (target, rhs)
+            && vars.contains_key(v)
+        {
+            a.str_maps.insert(m.clone());
         }
     }
-    let maps = a
+    let maps: HashMap<I, I> = a
         .assigned_maps
         .iter()
         .filter(|m| a.str_maps.contains(*m) && !a.bad_maps.contains(*m))
@@ -777,12 +817,42 @@ where
             _ => false,
         }
     }
-    let funcs = decs
+    // A function whose result is read as a string gets a flag when it may return without a value
+    // (with a bare `return`, or at the end of its body), or return an uninitialized one: a
+    // tracked variable, a missing element of a tracked array, or the result of a function with a
+    // flag (whose flag `return` copies, see `cfg`).
+    let mut flagged: HashSet<I> = decs
         .iter()
         .filter(|d| {
             a.str_funcs.contains(&d.name)
                 && (a.bare_return_funcs.contains(&d.name) || !ends_with_return(d.body))
         })
+        .map(|d| d.name.clone())
+        .collect();
+    loop {
+        let mut changed = false;
+        for (f, e, params) in a.returns.iter() {
+            if !a.str_funcs.contains(f) || flagged.contains(f) {
+                continue;
+            }
+            let uninit = if let Some(y) = a.global_var(e, params) {
+                vars.contains_key(&y)
+            } else if let Some(m) = a.global_map(e, params) {
+                maps.contains_key(&m)
+            } else {
+                matches!(e, Expr::Call(Either::Left(g), _) if flagged.contains(g))
+            };
+            if uninit {
+                changed |= flagged.insert(f.clone());
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let funcs = decs
+        .iter()
+        .filter(|d| flagged.contains(&d.name))
         .map(|d| {
             let flag: &'a str = arena.alloc_str(&format!("%ret:{}", d.name));
             (d.name.clone(), I::from(flag))
@@ -793,5 +863,74 @@ where
         maps,
         funcs,
         scalar_refs: a.scalar_refs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ast, lexer, parsing};
+
+    /// The tracked variables, arrays and functions of `prog`, each sorted.
+    fn tracked(prog: &str) -> [Vec<String>; 3] {
+        let arena = Arena::default();
+        let text: &str = arena.alloc_str(prog);
+        let mut buf = Vec::new();
+        let mut parsed = ast::Prog::from_stage(&arena, Stage::Main(()));
+        parsing::syntax::ProgParser::new()
+            .parse(&arena, &mut buf, &mut parsed, lexer::Tokenizer::new(text))
+            .unwrap_or_else(|e| panic!("{prog}: {e:?}"));
+        let stage = parsed.desugar_stage(&arena);
+        let u = analyze(&arena, &parsed.decs[..], &stage);
+        let names = |m: &HashMap<&str, &str>| {
+            let mut v: Vec<String> = m.keys().map(|k| k.to_string()).collect();
+            v.sort();
+            v
+        };
+        [names(&u.vars), names(&u.maps), names(&u.funcs)]
+    }
+
+    #[test]
+    fn tracked_names() {
+        let none: &[&str] = &[];
+        // (program, tracked variables, tracked arrays, tracked functions)
+        #[rustfmt::skip]
+        let cases: &[(&str, &[&str], &[&str], &[&str])] = &[
+            // Read directly as a string, or as a number only.
+            (r#"BEGIN { print "[" x "]"; x = 1 }"#, &["x"], none, none),
+            (r#"BEGIN { print x + 1; x = 1 }"#, none, none, none),
+            // A copy read as a string reads the copied variable as a string.
+            (r#"BEGIN { c = b; print "[" c "]"; b = 1; c = 2 }"#, &["b", "c"], none, none),
+            // A missing element of an array only assigned numbers.
+            (r#"BEGIN { print "[" a[1] "]"; a[2] = 1 }"#, none, &["a"], none),
+            // A variable assigned other ways (getline) is not tracked.
+            (r#"BEGIN { getline x; print "[" x "]" }"#, none, none, none),
+            // A function that may return no value.
+            (r#"function h(c) { if (c) return 1 } BEGIN { print "[" h(0) "]" }"#, none, none, &["h"]),
+            // A function that returns a number or a parameter needs no flag.
+            (r#"function one() { return 1 } BEGIN { print "[" one() "]" }"#, none, none, none),
+            (r#"function id(p) { return p } BEGIN { print "[" id(1) "]" }"#, none, none, none),
+            // A global variable returned by a function whose result is read as a string.
+            (r#"function get() { return gv } BEGIN { print "[" get() "]"; gv = 3 }"#, &["gv"], none, &["get"]),
+            (r#"function get() { return gv } BEGIN { print length(get()); gv = 3 }"#, &["gv"], none, &["get"]),
+            (r#"function get() { return gv } BEGIN { if (get() == "") print "e"; gv = 3 }"#, &["gv"], none, &["get"]),
+            // ... but not when the result is only read as a number.
+            (r#"function get() { return gv } BEGIN { print get() + 1; gv = 3 }"#, none, none, none),
+            // ... or assigned to a tracked variable, or returned by another function.
+            (r#"function get() { return gv } BEGIN { x = get(); print "[" x "]"; gv = 3 }"#, &["gv", "x"], none, &["get"]),
+            (r#"function g2() { return gv } function get() { return g2() } BEGIN { print "[" get() "]"; gv = 3 }"#, &["gv"], none, &["g2", "get"]),
+            // ... or by a branch of a conditional.
+            (r#"function get(c) { return c ? 1 : gv } BEGIN { print "[" get(0) "]"; gv = 3 }"#, &["gv"], none, &["get"]),
+            // An element of a global array returned by such a function.
+            (r#"function g() { return arr["k"] } BEGIN { print "[" g() "]"; arr["k"] = 1 }"#, none, &["arr"], &["g"]),
+            (r#"function g(k) { return arr[k] } BEGIN { print "[" g("k") "]"; arr["k"] = 1 }"#, none, &["arr"], &["g"]),
+            // A returned variable that is not tracked (assigned by getline) needs no flag.
+            (r#"function get() { return line } BEGIN { getline line; print "[" get() "]" }"#, none, none, none),
+        ];
+        for (prog, vars, maps, funcs) in cases {
+            let want: [Vec<String>; 3] =
+                [vars, maps, funcs].map(|names| names.iter().map(|s| s.to_string()).collect());
+            assert_eq!(tracked(prog), want, "{prog}");
+        }
     }
 }

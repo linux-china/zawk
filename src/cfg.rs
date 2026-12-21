@@ -965,7 +965,7 @@ where
         // Add a Cfg corresponding to `stmt`
         let next = self.convert_stmt(stmt, self.f.entry)?;
         // Falling off the end of a function returns no value.
-        self.mark_returned(false, next)?;
+        self.mark_returned(PrimVal::ILit(0), next)?;
         // Insert edges to the exit nodes if where they do not exist
         self.finish()?;
         // SSA Conversion:
@@ -1534,13 +1534,53 @@ where
                 if !matches!(self.f.name, FunctionName::Named(_)) {
                     return syntax_err!("`return' used outside function context");
                 }
+                match ret {
+                    // In a tracked function, `return c ? t : f` is converted as
+                    // `if (c) return t; else return f`, so that each branch records its own flag
+                    // (as `x = c ? t : f`, see `convert_expr`).
+                    Some(ast::Expr::ITE(c, t, f)) if self.ret_flag().is_some() => {
+                        let (t, f) = (Return(Some(t)), Return(Some(f)));
+                        let tcase = self.standalone_block(&t)?;
+                        let fcase = self.standalone_block(&f)?;
+                        return self.do_condition(c, tcase, Some(fcase), current_open);
+                    }
+                    // In a tracked function, an element of a global array is uninitialized if it
+                    // did not exist (as when it is assigned to a tracked variable).
+                    Some(elem @ ast::Expr::Index(arr @ ast::Expr::Var(a), ix))
+                        if self.ret_flag().is_some() && !self.f.args_map.contains_key(a) =>
+                    {
+                        let (next, arr_v) = self.convert_val(arr, current_open)?;
+                        let (next, ix_v) = self.convert_index(ix, next, /*in_cond=*/ false)?;
+                        // Check membership first: the lookup creates the element, as in awk.
+                        let (next, present) = if self.uninit_map_elem(elem) {
+                            self.map_elem_assigned(elem, &arr_v, &ix_v, next)?
+                        } else {
+                            let present = PrimExpr::CallBuiltin(
+                                builtins::Function::Contains,
+                                smallvec![arr_v.clone(), ix_v.clone()],
+                            );
+                            (next, self.lower_to_val(present, next)?)
+                        };
+                        let v = PrimExpr::Index(arr_v, ix_v);
+                        self.add_stmt(next, PrimStmt::AsgnVar(self.f.ret, v))?;
+                        self.mark_returned(present, next)?;
+                        let exit = self.f.exit;
+                        return self.jump_to(next, exit);
+                    }
+                    _ => {}
+                }
                 let (current_open, e) = if let Some(ret) = ret {
                     self.convert_expr(ret, current_open)?
                 } else {
                     (current_open, PrimExpr::Val(PrimVal::Var(Ident::unused())))
                 };
                 self.add_stmt(current_open, PrimStmt::AsgnVar(self.f.ret, e))?;
-                self.mark_returned(ret.is_some(), current_open)?;
+                // A returned tracked variable or result of a tracked function passes its flag on.
+                let returned = match ret.and_then(|ret| self.uninit_flag(ret)) {
+                    Some(flag) => PrimVal::Var(self.get_identifier(&flag)),
+                    None => PrimVal::ILit(ret.is_some() as i64),
+                };
+                self.mark_returned(returned, current_open)?;
                 let exit = self.f.exit;
                 self.jump_to(current_open, exit)?
             }
@@ -2665,11 +2705,12 @@ where
         }
     }
 
-    /// Record whether the function being converted returns a value, if it is tracked.
-    fn mark_returned(&mut self, returned: bool, current_open: NodeIx) -> Result<()> {
+    /// Record whether the function being converted returns a value (0 or 1, or a flag holding
+    /// one), if it is tracked.
+    fn mark_returned(&mut self, returned: PrimVal<'b>, current_open: NodeIx) -> Result<()> {
         if let Some(flag) = self.ret_flag() {
             let flag = self.get_identifier(&flag);
-            let v = PrimExpr::Val(PrimVal::ILit(returned as i64));
+            let v = PrimExpr::Val(returned);
             self.add_stmt(current_open, PrimStmt::AsgnVar(flag, v))?;
         }
         Ok(())
