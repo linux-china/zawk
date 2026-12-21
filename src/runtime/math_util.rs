@@ -69,6 +69,11 @@ pub fn bucket(x: Float, edges: &[Float]) -> Int {
 /// Pick the min/max item: compare as numbers if all items look numeric (by the same strnum rules
 /// as comparisons: surrounding blanks allowed, hex such as `0x20`, but not a bare `inf`/`nan`),
 /// otherwise as strings. On ties the earliest item wins; no items give "".
+///
+/// Numbers are compared as [`pick_float`] compares them, so that the result does not depend on
+/// whether the arguments are typed as numbers or as strnums (fields): a NaN (`+nan`, `-nan`) is
+/// skipped and only the result when every item is one (then the last, as for `pick_float`), and
+/// `-0` and `0` are equal (a tie).
 fn pick(items: &[&str], wanted: Ordering) -> String {
     if items.is_empty() {
         return String::new();
@@ -77,13 +82,17 @@ fn pick(items: &[&str], wanted: Ordering) -> String {
         .iter()
         .map(|item| looks_numeric(item.as_bytes()))
         .collect();
+    let is_max = wanted == Ordering::Greater;
     let mut best = 0;
     for i in 1..items.len() {
-        let ordering = match &nums {
-            Some(nums) => nums[i].total_cmp(&nums[best]),
-            None => items[i].cmp(items[best]),
+        let better = match &nums {
+            Some(nums) => {
+                let (x, b) = (nums[i], nums[best]);
+                (if is_max { x > b } else { x < b }) || b.is_nan()
+            }
+            None => items[i].cmp(items[best]) == wanted,
         };
-        if ordering == wanted {
+        if better {
             best = i;
         }
     }
@@ -1124,6 +1133,35 @@ mod tests {
         assert_eq!(min(&["4", "2", "8", "1", "5"]), "1");
         assert_eq!(max(&["4", "2", "8", "1", "5"]), "8");
         assert_eq!(max(&["7"]), "7");
+        // a NaN is skipped, as by `pick_float` (B4): only the result when every item is one, then
+        // the last; `-0` and `0` are a tie, so the earliest stays
+        assert_eq!(max(&["+nan", "1"]), "1");
+        assert_eq!(max(&["1", "+nan"]), "1");
+        assert_eq!(min(&["-nan", "1"]), "1");
+        assert_eq!(min(&["1", "-nan"]), "1");
+        assert_eq!(max(&["-nan", "+nan", "3", "-nan", "5", "+nan"]), "5");
+        assert_eq!(min(&["2", "+nan", "-nan", "1"]), "1");
+        assert_eq!(max(&["+nan", "-inf"]), "-inf");
+        assert_eq!(min(&["-nan", "+inf"]), "+inf");
+        assert_eq!(max(&["+nan", "-nan"]), "-nan");
+        assert_eq!(min(&["-nan", "+nan"]), "+nan");
+        assert_eq!(max(&["-0", "0"]), "-0");
+        assert_eq!(min(&["0", "-0"]), "0");
+        // the same values as numbers give the same item
+        for (strs, nums) in [
+            (&["+nan", "1"][..], &[f64::NAN, 1.0][..]),
+            (&["-nan", "1"], &[-f64::NAN, 1.0]),
+            (&["2", "+nan", "-nan", "1"], &[2.0, f64::NAN, -f64::NAN, 1.0]),
+            (&["-0", "0"], &[-0.0, 0.0]),
+            (&["0", "-0"], &[0.0, -0.0]),
+        ] {
+            for (pick_str, is_max) in [(min as fn(&[&str]) -> String, false), (max, true)] {
+                let picked = pick_str(strs);
+                let i = strs.iter().position(|s| *s == picked).unwrap();
+                let num = pick_float(nums, is_max);
+                assert_eq!(num.to_bits(), nums[i].to_bits(), "{strs:?} max={is_max}");
+            }
+        }
         // strnum rules: blanks, hex, signed inf/nan; a bare inf/nan is a string
         assert_eq!(max(&[" 5", "10"]), "10");
         assert_eq!(max(&["5", "10", "0x20"]), "0x20");

@@ -79,6 +79,10 @@ eval("a + 2", ctx)         # evaluate an expression with variables from the arra
 fend("1 GiB to MB")        # unit-aware calculator, see https://github.com/printfn/fend
 ```
 
+`min`/`max` compare numbers the same way whether they are computed or read from fields: a NaN (`log(-1)`, a field
+`+nan` or `-nan`) is skipped, and it is only the result when every value is one: `max(log(-1), 1)` is `1`, and for
+the line `+nan 5`, `max($1, $2)` is `5`. `-0` and `0` are equal, and on a tie the first value wins.
+
 `eval(formula, ctx)` uses [evalexpr](https://github.com/ISibboI/evalexpr) syntax. Context values that look numeric
 (awk rules: `" 24 "`, `1e3`, `0x10`) are floats, and an integer literal compared with `==`/`!=` against one is
 taken as a float, so `x == 1` and `x == 1.0` are the same test. A missing value (an empty or blank string, or the
