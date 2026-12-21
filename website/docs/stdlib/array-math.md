@@ -84,8 +84,10 @@ fend("1 GiB to MB")        # unit-aware calculator, see https://github.com/print
 taken as a float, so `x == 1` and `x == 1.0` are the same test. A missing value (an empty or blank string, or the
 `--null` text) is `0`, as an unset awk variable: with an empty CSV cell `b`, `eval("a + b", ctx)` is `a` and `b == 0`
 is true. Any other value is a string: `name == "Leo"` works,
-and `name + 1` is an error. A malformed or failing formula prints a warning and returns 0. Note that `/` between two
-integer literals is integer division in evalexpr: `eval("7 / 2")` is `3`, write `7.0 / 2` for `3.5`.
+and `name + 1` is an error. A malformed or failing formula prints a warning and returns 0. As in awk, `/` is a float
+division also between integer literals, so a formula has the same value with literals and with context values:
+`eval("7 / 2")` is `3.5`, as `eval("x / 2", ctx)` with `x` = 7, and `eval("1 / 0")` is `+inf`. Use `floor(7 / 2)`
+for the integer quotient.
 
 Bitwise: `and`, `or`, `xor`, `compl`, `lshift`, `rshift`, `rshiftl`.
 

@@ -955,7 +955,7 @@ fn run_eval(
 ) -> Option<evalexpr::Value<evalexpr::DefaultNumericTypes>> {
     let result = evalexpr::build_operator_tree::<evalexpr::DefaultNumericTypes>(formula)
         .and_then(|mut tree| {
-            float_int_literals_in_equality(&mut tree, context);
+            float_int_literals_in_division_and_equality(&mut tree, context);
             tree.eval_with_context_mut(context)
         });
     match result {
@@ -967,19 +967,29 @@ fn run_eval(
     }
 }
 
-/// Context variables are floats, and evalexpr's `==`/`!=` never treat `Int(1)` and `Float(1.0)`
-/// as equal, so `x == 1` would always be false. For each `==`/`!=` whose one side is a float
-/// expression (a float variable or literal, or arithmetic over one), integer literals on the
-/// other side are turned into floats. Integer-only expressions (`len(s) == 3`) are kept.
-fn float_int_literals_in_equality(
+/// Makes integer literals behave as awk numbers (floats), as context variables do, where
+/// evalexpr's integer semantics would give a different result. Children are rewritten first, so
+/// an equality sees the float result of a division below it (`10 / 5 == 2`).
+///
+/// - `/`: evalexpr divides two integers with integer division (`7 / 2` is `3`), while `x / 2`
+///   with a context variable `x = 7` is `3.5`. The integer literals of both operands are turned
+///   into floats, so `7 / 2` and `len(s) / 2` are float divisions. `%` is left alone: integer
+///   and float remainders have the same value.
+/// - `==`/`!=`: evalexpr never treats `Int(1)` and `Float(1.0)` as equal, so `x == 1` would
+///   always be false. When one side is a float expression (a float variable or literal, or
+///   arithmetic over one), integer literals on the other side are turned into floats.
+///   Integer-only expressions (`len(s) == 3`) are kept.
+fn float_int_literals_in_division_and_equality(
     node: &mut evalexpr::Node<DefaultNumericTypes>,
     context: &evalexpr::HashMapContext<DefaultNumericTypes>,
 ) {
     use evalexpr::Operator;
     for child in node.children_mut() {
-        float_int_literals_in_equality(child, context);
+        float_int_literals_in_division_and_equality(child, context);
     }
-    if matches!(node.operator(), Operator::Eq | Operator::Neq) {
+    if matches!(node.operator(), Operator::Div) {
+        node.children_mut().iter_mut().for_each(float_int_literals);
+    } else if matches!(node.operator(), Operator::Eq | Operator::Neq) {
         if let [lhs, rhs] = node.children_mut().as_mut_slice() {
             if is_float_expr(lhs, context) {
                 float_int_literals(rhs);
@@ -1570,7 +1580,51 @@ mod tests {
         assert_eq!(eval("1 > 0"), 1.0);
         assert_eq!(eval("1 < 0"), 0.0);
         assert_eq!(eval("1 == 1"), 1.0);
-        assert_eq!(eval("7 / 2"), 3.0);
+        assert_eq!(eval("7 / 2"), 3.5);
+    }
+
+    #[test]
+    fn test_eval_division_of_integer_literals_is_float() {
+        assert_eq!(eval("10 / 4"), 2.5);
+        assert_eq!(eval("-7 / 2"), -3.5);
+        assert_eq!(eval("(5 + 2) / 2"), 3.5);
+        assert_eq!(eval("1 / 2 * 4"), 2.0);
+        assert_eq!(eval("1 / 3 * 3"), 1.0);
+        assert_eq!(eval("floor(7 / 2)"), 3.0);
+        assert_eq!(eval(r#"len("abc") / 2"#), 1.5);
+        // the float result of a division still equals an integer literal
+        assert_eq!(eval("10 / 5 == 2"), 1.0);
+        assert_eq!(eval("2 == 10 / 5"), 1.0);
+        assert_eq!(eval("7 / 2 == 3"), 0.0);
+        assert_eq!(eval(r#"len("abcd") / 2 == 2"#), 1.0);
+        // `%` keeps integer semantics, its value is the same as with floats
+        assert_eq!(eval("7 % 2"), 1.0);
+        assert_eq!(eval("-7 % 2"), -1.0);
+        // integer-only equality is unchanged
+        assert_eq!(eval(r#"len("abc") == 3"#), 1.0);
+
+        // a formula has the same value with literals and with context variables
+        let ints: StrMap<Int> = StrMap::default();
+        ints.insert(Str::from("x"), 10);
+        ints.insert(Str::from("y"), 4);
+        let floats: StrMap<Float> = StrMap::default();
+        floats.insert(Str::from("x"), 10.0);
+        floats.insert(Str::from("y"), 4.0);
+        let strings: StrMap<Str> = StrMap::default();
+        strings.insert(Str::from("x"), Str::from("10"));
+        strings.insert(Str::from("y"), Str::from("4"));
+        for (literal, variable) in [
+            ("10 / 4", "x / 4"),
+            ("10 / 4", "x / y"),
+            ("10 / 4", "10 / y"),
+            ("1 / 3 * 3", "1 / 3 * 3 + x - x"),
+            ("10 / 4 * 4 == 10", "x / 4 * 4 == x"),
+        ] {
+            let expected = eval(literal);
+            assert_eq!(eval_int_context(variable, &ints), expected, "int: {variable}");
+            assert_eq!(eval_float_context(variable, &floats), expected, "float: {variable}");
+            assert_eq!(eval_context(variable, &strings), expected, "string: {variable}");
+        }
     }
 
     #[test]
