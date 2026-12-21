@@ -292,7 +292,8 @@ mod nats_kv {
 
 mod sqlite_kv {
     use super::{KvResult, SQLITE_CONNECTIONS};
-    use rusqlite::{Connection, OptionalExtension};
+    use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+    use std::path::Path;
 
     /// Run `f` with the local SQLite database (~/.awk/sqlite.db).
     fn with_conn<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> KvResult<T> {
@@ -338,36 +339,55 @@ mod sqlite_kv {
         })
     }
 
+    fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            [table],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+    }
+
     /// Namespace and key are separate columns, so `kv_clear` matches the namespace exactly.
     /// Rows of the legacy `kv (key = "<ns>.<key>")` table are copied once, split at the first '.';
     /// the legacy table itself is left untouched.
-    fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
-        let exists = |table: &str| -> rusqlite::Result<bool> {
-            conn.query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-                [table],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|n| n > 0)
-        };
-        if exists("kv_store")? {
+    ///
+    /// Several zawk processes may open a new database at once. The check, the creation and the
+    /// copy run in one IMMEDIATE transaction: it takes the write lock before the check, so the
+    /// other processes wait for it (busy timeout) and then find the table. With a deferred
+    /// transaction, two of them could both see no table, and the `CREATE TABLE` of the second
+    /// failed, so all its `kv_*` calls were warnings.
+    fn init_schema(conn: &mut Connection) -> rusqlite::Result<()> {
+        // no write lock once the table is there, so a read-only database still works
+        if table_exists(conn, "kv_store")? {
             return Ok(());
         }
-        let legacy = exists("kv")?;
-        let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "CREATE TABLE kv_store (ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY (ns, key))",
-            [],
-        )?;
-        if legacy {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // checked again under the lock: another process may have created the table meanwhile,
+        // and only the one creating it copies the legacy rows, or keys deleted since come back
+        if !table_exists(&tx, "kv_store")? {
             tx.execute(
-                "INSERT OR IGNORE INTO kv_store (ns, key, value) \
-                 SELECT substr(key, 1, instr(key, '.') - 1), substr(key, instr(key, '.') + 1), value \
-                 FROM kv WHERE instr(key, '.') > 0",
+                "CREATE TABLE IF NOT EXISTS kv_store (ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY (ns, key))",
                 [],
             )?;
+            if table_exists(&tx, "kv")? {
+                tx.execute(
+                    "INSERT OR IGNORE INTO kv_store (ns, key, value) \
+                     SELECT substr(key, 1, instr(key, '.') - 1), substr(key, instr(key, '.') + 1), value \
+                     FROM kv WHERE instr(key, '.') > 0",
+                    [],
+                )?;
+            }
         }
         tx.commit()
+    }
+
+    /// Open the kv database at `path`, creating the `kv_store` table if needed.
+    pub(super) fn open_kv_db(path: &Path) -> rusqlite::Result<Connection> {
+        let mut conn = crate::runtime::sqlite::open_connection(path)?;
+        conn.set_prepared_statement_cache_capacity(128);
+        init_schema(&mut conn)?;
+        Ok(conn)
     }
 
     fn create_sqlite_kv_conn() -> KvResult<Connection> {
@@ -377,13 +397,8 @@ mod sqlite_kv {
         std::fs::create_dir_all(&awk_config_dir)
             .map_err(|e| format!("cannot create {}: {}", awk_config_dir.display(), e))?;
         let sqlite_kv_db = awk_config_dir.join("sqlite.db");
-        let open = || -> rusqlite::Result<Connection> {
-            let conn = crate::runtime::sqlite::open_connection(sqlite_kv_db.as_path())?;
-            conn.set_prepared_statement_cache_capacity(128);
-            init_schema(&conn)?;
-            Ok(conn)
-        };
-        open().map_err(|e| format!("cannot open {}: {}", sqlite_kv_db.display(), e))
+        open_kv_db(&sqlite_kv_db)
+            .map_err(|e| format!("cannot open {}: {}", sqlite_kv_db.display(), e))
     }
 }
 
@@ -472,6 +487,114 @@ mod tests {
         assert_eq!(kv_get("redis://no-hash-key", "nick"), "");
         assert_eq!(kv_get("rediss://127.0.0.1:1/demo", "nick"), "");
         assert_eq!(kv_get("redis+tls://127.0.0.1:1/demo", "nick"), "");
+    }
+
+    /// The rows of `kv_store` at `path`, ordered by namespace and key.
+    fn sqlite_kv_rows(path: &std::path::Path) -> Vec<(String, String, String)> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT ns, key, value FROM kv_store ORDER BY ns, key")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// A database with the legacy `kv (key = "<ns>.<key>")` table and no `kv_store`.
+    fn create_legacy_kv_db(path: &std::path::Path) {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+                 INSERT INTO kv VALUES ('demo.name', 'Jackie'), ('demo.a.b', 'x'), ('nodot', 'y');",
+            )
+            .unwrap();
+    }
+
+    fn legacy_rows() -> Vec<(String, String, String)> {
+        [("demo", "a.b", "x"), ("demo", "name", "Jackie")]
+            .map(|(ns, key, value)| (ns.to_string(), key.to_string(), value.to_string()))
+            .to_vec()
+    }
+
+    /// Processes using a new kv database for the first time at once: each opens its own
+    /// connection (a thread here) and all of them get the table, none fails on `CREATE TABLE`,
+    /// with or without legacy rows to copy.
+    #[test]
+    fn sqlite_kv_concurrent_first_open() {
+        use std::sync::{Arc, Barrier};
+        const THREADS: usize = 8;
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("sqlite.db");
+            let legacy = round % 2 == 1;
+            if legacy {
+                create_legacy_kv_db(&path);
+            }
+            let barrier = Arc::new(Barrier::new(THREADS));
+            let threads: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        sqlite_kv::open_kv_db(&path).map(drop)
+                    })
+                })
+                .collect();
+            for thread in threads {
+                if let Err(e) = thread.join().unwrap() {
+                    panic!("round {} (legacy: {}): {}", round, legacy, e);
+                }
+            }
+            let expected = if legacy { legacy_rows() } else { vec![] };
+            assert_eq!(sqlite_kv_rows(&path), expected, "round {}", round);
+        }
+    }
+
+    /// The legacy rows are copied by the open that creates `kv_store` only: a key deleted
+    /// afterwards does not come back on the next open, and the legacy table is kept.
+    #[test]
+    fn sqlite_kv_legacy_rows_copied_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sqlite.db");
+        create_legacy_kv_db(&path);
+        let conn = sqlite_kv::open_kv_db(&path).unwrap();
+        assert_eq!(sqlite_kv_rows(&path), legacy_rows());
+        conn.execute(
+            "DELETE FROM kv_store WHERE ns = 'demo' AND key = 'name'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        sqlite_kv::open_kv_db(&path).unwrap();
+        assert_eq!(sqlite_kv_rows(&path), legacy_rows()[..1]);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let legacy_count: i64 = conn
+            .query_row("SELECT count(*) FROM kv", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(legacy_count, 3);
+    }
+
+    /// Opening a database that has the table takes no write lock: it works while another
+    /// connection holds one (with a write lock, it would fail after the busy timeout).
+    #[test]
+    fn sqlite_kv_open_existing_without_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sqlite.db");
+        drop(sqlite_kv::open_kv_db(&path).unwrap());
+        let mut writer = rusqlite::Connection::open(&path).unwrap();
+        let tx = writer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("INSERT INTO kv_store VALUES ('demo', 'k', 'v')", [])
+            .unwrap();
+        let conn = sqlite_kv::open_kv_db(&path).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM kv_store", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "the uncommitted row is not seen");
+        tx.commit().unwrap();
     }
 
     #[test]
