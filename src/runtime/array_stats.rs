@@ -28,7 +28,8 @@ pub(crate) const STAT_MEAN: Int = 5;
 pub(crate) const STAT_MAX: Int = 6;
 pub(crate) const STAT_MIN: Int = 7;
 
-/// A value of an array as seen by `_count_distinct`: numbers compare by value, strings by bytes.
+/// A value of an array as seen by `_count_distinct`: numbers compare by value, strings by bytes
+/// (missing values are skipped before, see [`count_distinct`]).
 pub(crate) trait DistinctItem {
     fn distinct_key(&self) -> DistinctKey;
 }
@@ -172,14 +173,16 @@ pub(crate) fn stat_of(xs: Vec<Float>, kind: Int, q: Float) -> Float {
     }
 }
 
-/// `_count_distinct(a)`: the number of distinct values of `map`.
+/// `_count_distinct(a)`: the number of distinct values of `map`, without the missing ones (see
+/// [`SortItem::is_missing`]), as SQL's `COUNT(DISTINCT x)` and `count_distinct(x)` of `df_group`.
 pub(crate) fn count_distinct<K, V>(map: &SharedMap<K, V>) -> Int
 where
     K: Hash + Eq,
-    V: DistinctItem,
+    V: DistinctItem + SortItem,
 {
     map.iter(|it| {
-        it.map(|(_, v)| v.distinct_key())
+        it.filter(|(_, v)| !v.is_missing())
+            .map(|(_, v)| v.distinct_key())
             .collect::<HashSet<_>>()
             .len() as Int
     })
@@ -303,6 +306,33 @@ mod tests {
         empty.insert(1, Str::from(""));
         assert_eq!(array_stat(&empty, STAT_MEAN, 0.0), 0.0);
         assert_eq!(arg_ext(&empty, -1), Str::from(""));
+        assert_eq!(count_distinct(&empty), 0);
+    }
+
+    #[test]
+    fn count_distinct_skips_missing_values() {
+        // a[1] = ""; a[2] = "x"
+        let m: IntMap<Str> = IntMap::default();
+        m.insert(1, Str::from(""));
+        m.insert(2, Str::from("x"));
+        assert_eq!(count_distinct(&m), 1);
+        // a column with empty cells, as `df_col` or `a[NR] = $3` fill it
+        let m: IntMap<Str> = IntMap::default();
+        for (i, v) in ["Beijing", "", "Shanghai", "Beijing", ""]
+            .into_iter()
+            .enumerate()
+        {
+            m.insert(i as Int + 1, Str::from(v));
+        }
+        assert_eq!(count_distinct(&m), 2);
+        // string keys
+        let m: StrMap<Str> = StrMap::default();
+        m.insert(Str::from("a"), Str::from(""));
+        m.insert(Str::from("b"), Str::from("1"));
+        assert_eq!(count_distinct(&m), 1);
+        // numbers are never missing: 0 is a value
+        let m = floats(&[0.0, 0.0, 1.0]);
+        assert_eq!(count_distinct(&m), 2);
     }
 
     #[test]

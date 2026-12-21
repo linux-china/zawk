@@ -818,7 +818,7 @@ END { print _median(latency), _quantile(latency, 0.99), _stddev(latency) }
 
 ### _count_distinct/_top
 
-* `_count_distinct(arr)`: number of distinct values of an array
+* `_count_distinct(arr)`: number of distinct values of an array; empty values (and the `--null` text) are skipped, as by `count_distinct(x)` of `df_group`
 * `_top(arr, k)`: the `k` keys with the largest numeric values, from the largest down, as an array indexed from 1; keys with equal values are ordered by key
 
 ```awk

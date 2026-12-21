@@ -878,7 +878,7 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "_count_distinct",
         ARRAY,
         "_count_distinct(arr: array) -> int",
-        "Number of distinct values of an array.",
+        "Number of distinct values of an array; empty values are skipped.",
         r#"split("a b a", ip); n = _count_distinct(ip)"#,
     ),
     d(

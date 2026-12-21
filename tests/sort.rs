@@ -150,6 +150,12 @@ fn array_statistics() {
             r#"BEGIN { print _median(e), _stddev(e), _mode(e), _count_distinct(e), length(_top(e, 3)) }"#,
             "0 0 0 0 0\n",
         ),
+        // _count_distinct skips the empty values, as count_distinct(x) of df_group does; 0 counts.
+        (
+            "b\n\na\nb\n\n0\n",
+            r#"{ a[NR] = $1 } END { e[1] = ""; e[2] = "x"; z[1] = 0; z[2] = 0; print _count_distinct(a), _count_distinct(e), _count_distinct(z) }"#,
+            "3 1 1\n",
+        ),
         // _sum/_mean/_max/_min accept any array, not only map[int]num.
         (
             "a 1\nb -2.5\na 4\n",

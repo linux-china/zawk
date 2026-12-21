@@ -22,8 +22,9 @@ delete arr[1]; delete arr
 
 Exact statistics over the values of any array (strings are converted to numbers; 0 for an empty array).
 Empty values (and the `--null` text) are skipped, as SQL aggregates skip NULL, so an empty cell of
-`a[NR] = $3` does not pull `_min`/`_mean`/`_median` down to 0; other non-numeric strings count as 0.
-`_count_distinct` and `_top` still see every value.
+`a[NR] = $3` does not pull `_min`/`_mean`/`_median` down to 0, nor count as a value of
+`_count_distinct` (as SQL's `COUNT(DISTINCT x)` and `count_distinct(x)` of `df_group`); other
+non-numeric strings count as 0. `_top` still sees every value.
 
 | Function | Description |
 |----------|-------------|
@@ -32,7 +33,7 @@ Empty values (and the `--null` text) are skipped, as SQL aggregates skip NULL, s
 | `_quantile(arr, q)` | q-quantile, `0 <= q <= 1` (another `q` is a warning and is clamped), linear interpolation (R type 7, numpy) |
 | `_var`, `_stddev` | sample variance and standard deviation |
 | `_mode(arr)` | most frequent value |
-| `_count_distinct(arr)` | number of distinct values |
+| `_count_distinct(arr)` | number of distinct values (empty values are skipped) |
 | `_top(arr, k)` | the `k` keys with the largest values |
 | `_argmax(arr)`, `_argmin(arr)` | the key of the largest / smallest value |
 
