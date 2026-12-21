@@ -25,6 +25,7 @@ use crate::arena::Arena;
 use crate::ast::{Binop, Expr, FunDec, Stmt};
 use crate::builtins::{Function, Variable};
 use crate::common::{Either, Stage};
+use crate::compile::Ty;
 use hashbrown::{HashMap, HashSet};
 use std::hash::Hash;
 
@@ -259,6 +260,15 @@ where
             && !i.to_string().starts_with(['%', '-'])
     }
 
+    /// The type of the special variable named `i` (`NR`, `FILENAME`, `ENVIRON`...), if it is one
+    /// and not shadowed by a parameter.
+    fn special(&self, i: &I, params: &[I]) -> Option<Ty> {
+        if params.contains(i) {
+            return None;
+        }
+        Variable::try_from(i.clone()).ok().map(Ty::from)
+    }
+
     fn global_var(&self, e: &Expr<'a, 'b, I>, params: &[I]) -> Option<I> {
         match e {
             Expr::Var(i) if self.global(i, params) => Some(i.clone()),
@@ -283,7 +293,9 @@ where
         }
     }
 
-    /// Whether `e` is a number, given that the variables in `bad_vars` may not be.
+    /// Whether `e` is a number, given that the variables in `bad_vars` may not be. A special
+    /// variable is one when its type is (`NR`, `NF`, `RSTART`...): it reads as a number whatever
+    /// is assigned to it.
     fn is_num(&self, e: &Expr<'a, 'b, I>, params: &[I]) -> bool {
         use Expr::*;
         match e {
@@ -296,7 +308,10 @@ where
             Nullish(l, r) | Try(l, r) => self.is_num(l, params) && self.is_num(r, params),
             // The value of `local x`.
             Var(i) if crate::ast::is_uninit_var(&i.to_string()) => true,
-            Var(i) => self.global(i, params) && !self.bad_vars.contains(i),
+            Var(i) => match self.special(i, params) {
+                Some(ty) => matches!(ty, Ty::Int | Ty::Float),
+                None => self.global(i, params) && !self.bad_vars.contains(i),
+            },
             // An element of an array only assigned numbers.
             Index(..) => self
                 .global_map(e, params)
@@ -639,8 +654,9 @@ where
     }
 
     /// Whether `e` is a scalar (not an array): a number, a string literal, a concatenation, a
-    /// field, an array element or a global variable that is not an array. A function may return
-    /// an array (`r = json_flatten(s)`), and a variable that may hold one is not tracked.
+    /// field, an array element, a special variable that is not an array (`NR`, `FILENAME`; not
+    /// `ENVIRON`) or a global variable that is not an array. A function may return an array
+    /// (`r = json_flatten(s)`), and a variable that may hold one is not tracked.
     fn is_scalar(&self, e: &Expr<'a, 'b, I>, params: &[I]) -> bool {
         use Expr::*;
         match e {
@@ -648,9 +664,13 @@ where
             Unop(crate::ast::Unop::Column, _) | Binop(crate::ast::Binop::Concat, _, _) => true,
             Assign(_, e) => self.is_scalar(e, params),
             ITE(_, t, f) => self.is_scalar(t, params) && self.is_scalar(f, params),
-            Var(i) if self.global(i, params) => {
-                !self.array_vars.contains(i) && !self.nonscalar_vars.contains(i)
-            }
+            Var(i) => match self.special(i, params) {
+                Some(ty) => !ty.is_array(),
+                None if self.global(i, params) => {
+                    !self.array_vars.contains(i) && !self.nonscalar_vars.contains(i)
+                }
+                None => self.is_num(e, params),
+            },
             _ => self.is_num(e, params),
         }
     }
@@ -926,6 +946,19 @@ mod tests {
             (r#"function g(k) { return arr[k] } BEGIN { print "[" g("k") "]"; arr["k"] = 1 }"#, none, &["arr"], &["g"]),
             // A returned variable that is not tracked (assigned by getline) needs no flag.
             (r#"function get() { return line } BEGIN { getline line; print "[" get() "]" }"#, none, none, none),
+            // A numeric special variable is a number: a variable or element assigned one is tracked.
+            (r#"{ print "[" gv "]"; gv = NR }"#, &["gv"], none, none),
+            (r#"{ print "[" gv "]"; match($0, /x/); gv = RLENGTH }"#, &["gv"], none, none),
+            (r#"{ print "[" gv "]"; gv = NR > 1 ? NF : FNR }"#, &["gv"], none, none),
+            (r#"{ print "[" a["k"] "]"; a["k"] = NR }"#, none, &["a"], none),
+            (r#"{ c = gv; print "[" c "]"; gv = NR }"#, &["c", "gv"], none, none),
+            // ... and so is the result of a function returning one, which needs no flag.
+            (r#"function get() { return NR } { print "[" x "]"; x = get() }"#, &["x"], none, none),
+            // A string special variable is a scalar: a variable assigned one is tracked too.
+            (r#"{ print "[" gv "]"; gv = FILENAME }"#, &["gv"], none, none),
+            (r#"{ print "[" a["k"] "]"; a["k"] = FILENAME }"#, none, none, none),
+            // An array special variable is not: a variable it is copied into is not tracked.
+            (r#"{ print "[" gv "]"; gv = ENVIRON }"#, none, none, none),
         ];
         for (prog, vars, maps, funcs) in cases {
             let want: [Vec<String>; 3] =
