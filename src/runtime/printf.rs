@@ -451,6 +451,25 @@ fn group_digits(s: &[u8], sep: u8, zero: bool, width: usize) -> Option<Vec<u8>> 
     Some(res)
 }
 
+/// The bytes a numeric `%c` writes for `code`, a number as given by [`FormatArg::to_integer`]:
+/// the UTF-8 encoding of the character with that code point or, with `bytes` (`-b`), the
+/// code's low byte, as gawk in a single-byte locale.
+///
+/// Anything that is not a code point is a NUL byte: a negative number, a surrogate, a code above
+/// U+10FFFF, inf and NaN, and (also with `-b`) a number beyond the range of an i64. gawk writes
+/// NUL for inf, NaN and the huge numbers too; it never writes the low byte of a saturated or
+/// wrapped code (`0xFF` for inf, an invalid UTF-8 byte, or `A` for `0x110041`).
+fn char_code_bytes(code: std::result::Result<Int, f64>, bytes: bool) -> Vec<u8> {
+    match code {
+        Ok(code) if bytes => vec![if code < 0 { 0 } else { code as u8 }],
+        Ok(code) => match u32::try_from(code).ok().and_then(char::from_u32) {
+            Some(c) => c.encode_utf8(&mut [0; 4]).as_bytes().to_vec(),
+            None => vec![0],
+        },
+        Err(_) => vec![0],
+    }
+}
+
 fn process_spec(mut w: impl Write, spec: &Spec, arg: &FormatArg) -> Result<()> {
     if let Some(sep) = spec.group
         && matches!(
@@ -528,23 +547,18 @@ fn process_spec(mut w: impl Write, spec: &Spec, arg: &FormatArg) -> Result<()> {
             }
         }
         b'c' => {
-            let mut buf = [0u8; 4];
-            // A strnum that looks like a number counts as a number.
+            // A strnum that looks like a number counts as a number. `to_integer` truncates the
+            // code towards zero, and gives `Err` for inf, NaN and numbers beyond an i64 instead
+            // of saturating them to a code whose low byte is not the number's.
             let code = match arg {
                 FormatArg::S(_) => None,
-                FormatArg::Strnum(s) => s.with_bytes(looks_numeric).map(|f| f as i64),
-                _ => Some(arg.to_int()),
+                FormatArg::Strnum(s) => s
+                    .with_bytes(looks_numeric)
+                    .map(|f| FormatArg::F(f).to_integer()),
+                _ => Some(arg.to_integer()),
             };
             let bytes: Vec<u8> = match code {
-                // A negative number is not a valid code point: a NUL byte, as in gawk (also
-                // with `-b`), instead of the wrapped low byte or a wrapped `u32` code point.
-                Some(code) if code < 0 => vec![0],
-                // A number: the character with that code (the byte, with `-b`).
-                Some(code) if super::str_impl::characters_as_bytes() => vec![code as u8],
-                Some(code) => match char::from_u32(code as u32) {
-                    Some(c) => c.encode_utf8(&mut buf).as_bytes().to_vec(),
-                    None => vec![code as u8],
-                },
+                Some(code) => char_code_bytes(code, super::str_impl::characters_as_bytes()),
                 // A string: its first character (a NUL byte for an empty string, as in gawk).
                 None => arg.with_bytes(|bs| {
                     if bs.is_empty() {
@@ -1359,6 +1373,114 @@ mod tests {
             sprintf!(b"[%c][%c][%c]", -1, -200, -4294967231i64),
             "[\0][\0][\0]"
         );
+    }
+
+    #[test]
+    fn char_of_invalid_code() {
+        use FormatArg::*;
+        let inf = f64::INFINITY;
+        // inf, NaN and numbers beyond an i64 are a NUL byte, as in gawk, not the low byte
+        // (`0xFF`, invalid UTF-8) of a saturated code. `sprintf!` asserts valid UTF-8.
+        assert_eq!(
+            sprintf!(b"[%c][%c][%c][%c]", inf, -inf, f64::NAN, -f64::NAN),
+            "[\0][\0][\0][\0]"
+        );
+        assert_eq!(
+            sprintf!(
+                b"[%c][%c][%c][%c]",
+                2f64.powi(63),
+                2f64.powi(64),
+                1e30,
+                -1e30
+            ),
+            "[\0][\0][\0][\0]"
+        );
+        // Codes above U+10FFFF and surrogates are a NUL byte too, not their low byte (`A` for
+        // 0x110041 and 0xD841), nor the character of a code wrapped to a u32 (2^32 + 65).
+        assert_eq!(
+            sprintf!(
+                b"[%c][%c][%c][%c][%c][%c]",
+                0x110000,
+                0x110041,
+                I(0xD800),
+                0xD841,
+                0xDFFF,
+                I(4294967361)
+            ),
+            "[\0][\0][\0][\0][\0][\0]"
+        );
+        assert_eq!(
+            sprintf!(b"[%c][%c]", 2f64.powi(32) + 65.0, 2f64.powi(62)),
+            "[\0][\0]"
+        );
+        // The code points around them are characters.
+        assert_eq!(
+            sprintf!(b"[%c][%c][%c][%c]", 0x10FFFF, 0xD7FF, 0xE000, 65.9),
+            "[\u{10FFFF}][\u{D7FF}][\u{E000}][A]"
+        );
+        // A strnum that looks like inf or NaN is a number (a NUL byte), one that does not is a
+        // string (its first character).
+        let strnum = |s: &'static str| Strnum(s.into());
+        assert_eq!(
+            sprintf!(
+                b"[%c][%c][%c][%c][%c][%c]",
+                strnum("+inf"),
+                strnum("-inf"),
+                strnum("+nan"),
+                strnum(" 1e30 "),
+                strnum("1114112"),
+                strnum("inf")
+            ),
+            "[\0][\0][\0][\0][\0][i]"
+        );
+        // The NUL byte is padded as one column.
+        assert_eq!(sprintf!(b"[%3c][%-3c]", inf, I(0x110000)), "[  \0][\0  ]");
+    }
+
+    #[test]
+    fn char_code_bytes_with_and_without_b() {
+        // Without `-b`: the UTF-8 encoding of a code point, NUL for anything else.
+        assert_eq!(char_code_bytes(Ok(65), false), b"A");
+        assert_eq!(char_code_bytes(Ok(0x4f60), false), "\u{4f60}".as_bytes());
+        assert_eq!(
+            char_code_bytes(Ok(0x10FFFF), false),
+            "\u{10FFFF}".as_bytes()
+        );
+        for code in [
+            -1,
+            0,
+            0xD800,
+            0xDFFF,
+            0x110000,
+            0x110041,
+            4294967361,
+            Int::MAX,
+            Int::MIN,
+        ] {
+            assert_eq!(char_code_bytes(Ok(code), false), [0], "{code}");
+        }
+        // With `-b`: the low byte of the code, as gawk in a single-byte locale, but NUL for a
+        // negative code (as without `-b`).
+        assert_eq!(char_code_bytes(Ok(65), true), b"A");
+        assert_eq!(char_code_bytes(Ok(255), true), [0xFF]);
+        assert_eq!(char_code_bytes(Ok(256), true), [0]);
+        assert_eq!(char_code_bytes(Ok(321), true), b"A");
+        assert_eq!(char_code_bytes(Ok(0x110041), true), b"A");
+        assert_eq!(char_code_bytes(Ok(-1), true), [0]);
+        assert_eq!(char_code_bytes(Ok(Int::MIN), true), [0]);
+        // inf, NaN and numbers beyond an i64 are NUL with and without `-b` (gawk writes NUL in
+        // both locales; the low byte of a double that large is 0 anyway).
+        for f in [
+            f64::INFINITY,
+            -f64::INFINITY,
+            f64::NAN,
+            2f64.powi(63),
+            1e30,
+            -1e30,
+        ] {
+            assert_eq!(char_code_bytes(Err(f), false), [0], "{f}");
+            assert_eq!(char_code_bytes(Err(f), true), [0], "{f}");
+        }
     }
 
     #[test]
