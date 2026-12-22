@@ -8,10 +8,11 @@
 //! compared as strings. This is what makes e.g. `$1 "" < $2 ""` compare as strings.
 //!
 //! "Strnum-ness" only flows through copies: assignments, phi nodes, array
-//! stores and loads, global variables, slots, function arguments and returns. Any other operation
-//! produces a plain string. The analysis is conservative where it is imprecise: numbers converted
-//! to strings are assumed to be strnums (such values compare numerically when they look like
-//! numbers, as numbers do), and array keys are plain strings, as in gawk.
+//! stores and loads, global variables, slots, function arguments and returns, and `min`/`max`,
+//! which return one of their arguments. Any other operation produces a plain string. The analysis
+//! is conservative where it is imprecise: numbers converted to strings are assumed to be strnums
+//! (such values compare numerically when they look like numbers, as numbers do), and array keys
+//! are plain strings, as in gawk.
 use crate::builtins::Variable;
 use crate::bytecode::Instr;
 use crate::cfg::SmallVec;
@@ -224,6 +225,13 @@ impl StrnumAnalysis {
                         self.dfa.add_dep(dst, src, ())
                     }
                 })
+            }
+            // The result is one of the arguments, unchanged, so it may be a strnum if any of them
+            // may.
+            Min(dst, args) | Max(dst, args) => {
+                for arg in args {
+                    self.dfa.add_dep(dst, arg, ());
+                }
             }
             // Copies.
             Mov(..)

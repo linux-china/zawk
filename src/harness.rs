@@ -1613,6 +1613,25 @@ END { print m }"#,
         @types [x :: Int]
     );
 
+    // The result is one of the arguments, so it is a strnum if they are (fields, `split`, numbers
+    // converted because another argument is text): it compares as a number, as the result of the
+    // user function `mx` does. String constants stay strings.
+    test_program!(
+        min_max_results_are_strnums,
+        r#"function mx(a, b) { return a > b ? a : b }
+{
+    print (max($1, $2) > 9), (mx($1, $2) > 9), (min($1, $2) < 10), (max($1, $2, 3) == 10.0)
+    print (max(5, $2) > 10), (max(NR, $1) > 9), (max($2 + 0.5, $1) > 9.5)
+    print (max($3, $3) ? "T" : "F"), (min($1, $3) ? "T" : "F"), typeof(max($1, $2)), typeof(max($1, "x"))
+    print (max("10", "9") > 9), (max($1 "", $2 "") > 9), (max("0", "0") ? "T" : "F")
+    n = split("10 9", a); x = max(a[1], a[2]); b["k"] = x; print (x > 9), (b["k"] > 9)
+    m = max(m, $1); lo = NR == 1 ? $1 : min(lo, $1)
+}
+END { print m, (m > 9), lo, (lo < 10) }"#,
+        "1 1 1 1\n0 1 1\nF F strnum string\n0 0 T\n1 1\n10 1 10 0\n",
+        @input "10 9 0\n"
+    );
+
     // A number passed to a DataFrame function, as `json_set`'s value or to `row_hash` keeps all
     // its digits (CONVFMT's `%.6g` made 1234567.89 1.23457e+06), whatever CONVFMT is.
     test_program!(

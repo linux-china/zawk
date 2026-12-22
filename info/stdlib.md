@@ -1026,6 +1026,9 @@ dec_cmp("1.10", "1.1")             # 0; -1 or 1 when the first is smaller or gre
 
 * Takes one or more arguments and returns the smallest/largest one, unchanged (`max(" 5", 10)` is `10`,
   `max("0x20", 10)` is `0x20`). On ties the earliest argument wins; no arguments give `""`.
+* The result compares as the arguments do: for fields and other input that look like numbers it is a number
+  (`max($1, $2) > 9` is true for the line `10 9`, and `if (max($1, $2))` is false for `0 0`), while the result of string
+  constants is a string.
 * When every argument is a number (a numeric constant or the result of arithmetic, not a field or other text), the
   result is that number with all of its digits: `min(1234567.81, 1234567.89) * 100` is `123456781`, `print` writes it
   with `OFMT`, and `if (max(0, 0))` is false. An unassigned variable among numbers is `0`, so start a running maximum
