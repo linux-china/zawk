@@ -687,6 +687,10 @@ impl Network {
     pub(crate) fn add_dep(&mut self, from: NodeIx, to: NodeIx, constraint: Constraint<()>) {
         self.graph.add_edge(from, to, Edge { constraint });
         self.wl.insert(from);
+        // A node only wakes up its neighbors when its value changes. An edge added while solving
+        // (a function is instantiated once the types of its arguments are known) may start at a
+        // node that already has its final value, so `to` must be visited as well.
+        self.wl.insert(to);
     }
 }
 
