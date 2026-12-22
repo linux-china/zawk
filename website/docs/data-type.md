@@ -63,7 +63,8 @@ hexadecimal. To parse octal and binary strings, use [`strtonum`](#how-strtonum-w
 
 ### strnum: strings from input
 
-A string that comes from input — a field `$1`, `getline`, `split`, `ARGV`, `ENVIRON`, a `-v` assignment — is a
+A string that comes from input — a field `$1`, `getline`, `split`, `ARGV`, `ENVIRON`, a `-v` assignment, or the
+result of a function that reads or parses text into an array, such as `from_json`, `semver`, `record` or `words` — is a
 **strnum**: when it looks like a number, it compares numerically; otherwise it compares as a string. String
 constants and computed strings (concatenation, `substr`, ...) always compare as strings.
 
@@ -215,7 +216,7 @@ $ echo "017 0b101 1,250" | zawk '{ print strtonum($1), strtonum($2), strtonum($3
 | number                                 | `0`, `0.0`, `-0`                               | any other number, including `NaN`     |
 | unassigned variable / missing element  | always                                         | —                                     |
 | string (constant, concatenation, string function result) | `""` only                  | any non-empty string, including `"0"`, `"0.0"`, `" 0 "`, `"abc"`, `"false"` |
-| strnum (field, `getline`, `split`)     | empty, or looks like zero (`0`, `0.00`, `-0`)  | anything else                         |
+| strnum (field, `getline`, `split`, `from_json`, `semver`...) | empty, or looks like zero (`0`, `0.00`, `-0`)  | anything else                         |
 | regex literal `/re/`                   | `$0` does not match                            | `$0` matches                          |
 | array                                  | not allowed: test `length(a)` or `k in a`      |                                       |
 | dataframe handle                       | never (it is a non-empty string)               | always: test `df_nrow(d)` instead     |

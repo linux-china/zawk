@@ -1019,6 +1019,9 @@ dec_cmp("1.10", "1.1")             # 0; -1 or 1 when the first is smaller or gre
   arithmetic before the call is still binary floating point: `dec_add(t, $3 * 1.06)` adds the float product, and
   `dec_add(0.1 + 0.2, 0)` is `0.30000000000000004`. Compute with the `dec_*` functions instead
   (`dec_add(t, dec_mul($3, "1.06"))`); `zawk lint` warns about arithmetic in a `dec_*` argument (W123).
+* The results are text, so compare them with `dec_cmp`, not with `<`, `>` or `==`: `dec_mul("40", "1.0") > 5` is false
+  (`"40.0" < "5"` as strings), and `if (dec_sub(a, b))` is true for `0.00`. Write `dec_cmp(t, 5) > 0`; `zawk lint` warns
+  about the comparison (W132).
 
 ### min/max
 

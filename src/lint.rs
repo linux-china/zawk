@@ -609,6 +609,11 @@ struct Facts<'a, 'p> {
     /// Arithmetic as an argument of a `dec_*` function (`dec_add(t, $3 * 1.06)`): the function
     /// name and the location of the call.
     decimal_float_args: Vec<(&'static str, Option<Loc>)>,
+    /// Comparisons (`t > 100`): the operands that may be the result of a `dec_*` function, and
+    /// their locations.
+    decimal_comparisons: Vec<[Option<(DecimalOperand<'a>, Option<Loc>)>; 2]>,
+    /// Variables and elements of arrays assigned the result of a `dec_*` function.
+    decimal_sets: Vec<DecimalOperand<'a>>,
     /// Comparisons of a field with a numeric string (`$3 > "100"`): the field, the string and
     /// the location.
     string_comparisons: Vec<(String, &'a [u8], Option<Loc>)>,
@@ -684,6 +689,17 @@ struct Facts<'a, 'p> {
     df_kept: Vec<(usize, &'a str, &'a str, Option<Loc>)>,
     /// `df_free(t)` in a main rule: the rule and the variable.
     df_freed: Vec<(usize, &'a str)>,
+}
+
+/// An operand that is, or may hold, the decimal text returned by a `dec_*` function.
+#[derive(Clone, Copy, PartialEq)]
+enum DecimalOperand<'a> {
+    /// `dec_add(a, b)`
+    Call(&'static str),
+    /// `t`
+    Var(&'a str),
+    /// `t[k]`
+    Element(&'a str),
 }
 
 /// A call of a SQL function: `sqlite_execute(db, "BEGIN")`.
@@ -1102,6 +1118,12 @@ impl<'a, 'p> Facts<'a, 'p> {
                 self.check_key_comparison(l, r);
                 self.check_field_comparison(l, r);
                 self.check_string_comparison(l, r);
+                self.check_decimal_comparison(l, r, false);
+                self.expr(l);
+                self.expr(r);
+            }
+            Binop(ast::Binop::EQ, l, r) => {
+                self.check_decimal_comparison(l, r, true);
                 self.expr(l);
                 self.expr(r);
             }
@@ -1148,6 +1170,11 @@ impl<'a, 'p> Facts<'a, 'p> {
                     && df_returns_table(inner)
                 {
                     self.df_kept.push((self.rule, name, inner, self.loc(rhs)));
+                }
+                if let Some(DecimalOperand::Call(_)) = self.decimal_operand(rhs)
+                    && let Some(set) = self.decimal_operand(lhs)
+                {
+                    self.decimal_sets.push(set);
                 }
                 if let (Var("FS"), StrLit(fs), Region::Begin) = (lhs, rhs, self.region) {
                     self.fs_literals.push(fs);
@@ -1290,15 +1317,8 @@ impl<'a, 'p> Facts<'a, 'p> {
         args: &[&AstExpr<'a>],
         loc: Option<Loc>,
     ) {
-        let name = match f {
-            Either::Right(Function::Decimal(op)) => op.func_name(),
-            Either::Right(Function::DecCmp) => "dec_cmp",
-            Either::Left(name) => match crate::builtins::FUNCTIONS.get(name) {
-                Some(Function::Decimal(op)) => op.func_name(),
-                Some(Function::DecCmp) => "dec_cmp",
-                _ => return,
-            },
-            _ => return,
+        let Some(name) = self.decimal_function(f) else {
+            return;
         };
         for arg in args {
             let arith = matches!(
@@ -1317,6 +1337,80 @@ impl<'a, 'p> Facts<'a, 'p> {
             if arith {
                 self.decimal_float_args.push((name, loc));
             }
+        }
+    }
+
+    /// The name of a `dec_*` builtin called by `f`.
+    fn decimal_function(&self, f: &Either<&'a str, Function>) -> Option<&'static str> {
+        let f = match f {
+            Either::Left(name) if self.user_funcs.contains(name) => return None,
+            Either::Left(name) => crate::builtins::FUNCTIONS.get(name)?,
+            Either::Right(f) => f,
+        };
+        match f {
+            Function::Decimal(op) => Some(op.func_name()),
+            Function::DecCmp => Some("dec_cmp"),
+            _ => None,
+        }
+    }
+
+    /// `e` as a value that is decimal text (a call), or that is if only such text is assigned to
+    /// it (a global variable or an element of a global array).
+    fn decimal_operand(&self, e: &AstExpr<'a>) -> Option<DecimalOperand<'a>> {
+        match e {
+            // `dec_cmp` returns a number.
+            ast::Expr::Call(f, _) => self
+                .decimal_function(f)
+                .filter(|name| *name != "dec_cmp")
+                .map(DecimalOperand::Call),
+            ast::Expr::Var(name) if !self.is_local(name) => Some(DecimalOperand::Var(name)),
+            ast::Expr::Index(ast::Expr::Var(name), _) if !self.is_local(name) => {
+                Some(DecimalOperand::Element(name))
+            }
+            _ => None,
+        }
+    }
+
+    /// Records `dec_mul(p, q) > 100` and `t > 100`: decimal text is a string, so it compares as
+    /// one ("40.00" < "5"). Text compared on purpose is left out: with a string that is not a
+    /// number (`t == ""`, the result for invalid input), or for equality with any string constant
+    /// or concatenation.
+    fn check_decimal_comparison(&mut self, l: &'a AstExpr<'a>, r: &'a AstExpr<'a>, eq: bool) {
+        let is_text = |e: &AstExpr<'a>| {
+            eq && matches!(e, ast::Expr::Binop(ast::Binop::Concat, _, _))
+                || literal(e).is_some_and(|s| {
+                    eq || crate::runtime::compare::looks_numeric(&s).is_none()
+                })
+        };
+        if is_text(l) || is_text(r) {
+            return;
+        }
+        let operand = |e| self.decimal_operand(e).map(|op| (op, self.loc(e)));
+        let operands = [operand(l), operand(r)];
+        if operands.iter().any(Option::is_some) {
+            self.decimal_comparisons.push(operands);
+        }
+    }
+
+    /// Whether `op` always is decimal text: every value assigned to a variable or to the elements
+    /// of an array is the result of a `dec_*` function. A number or an input value stored there
+    /// too would make it compare as a number.
+    fn is_decimal_text(&self, op: DecimalOperand<'a>, assigned: &[String]) -> bool {
+        let decimal = self.decimal_sets.iter().filter(|s| **s == op).count();
+        let sets = |name: &str, direct: bool| {
+            self.sets
+                .iter()
+                .filter(|s| s.name == name && !(direct && s.kind == SetKind::Indirect))
+                .count()
+        };
+        match op {
+            DecimalOperand::Call(_) => true,
+            // Passing a variable to a function does not change it.
+            DecimalOperand::Var(name) => {
+                decimal > 0 && decimal == sets(name, true) && !assigned.iter().any(|v| v == name)
+            }
+            // An array may be filled by a function it is passed to (`split(s, t)`).
+            DecimalOperand::Element(name) => decimal > 0 && decimal == sets(name, false),
         }
     }
 }
@@ -1483,6 +1577,8 @@ fn check_ast<'a>(text: &str, prog: &ast::Prog<'a, 'a, &'a str>, opts: &Options) 
         dynamic_formats: Vec::new(),
         field_offsets: Vec::new(),
         decimal_float_args: Vec::new(),
+        decimal_comparisons: Vec::new(),
+        decimal_sets: Vec::new(),
         string_comparisons: Vec::new(),
         main_fs_sets: Vec::new(),
         string_conds: Vec::new(),
@@ -1702,6 +1798,31 @@ fn check_ast<'a>(text: &str, prog: &ast::Prog<'a, 'a, &'a str>, opts: &Options) 
             "W123",
             format!(
                 "argument of `{name}` is computed with floating-point arithmetic before `{name}` sees it (`0.1 + 0.2` is 0.30000000000000004), so the result is not exact decimal; compute it with the dec_* functions instead, e.g. `dec_add(t, dec_mul($3, \"1.06\"))`"
+            ),
+            *loc,
+        ));
+    }
+
+    // `dec_mul(p, q) > 100`: decimal text compares as a string.
+    for operands in &facts.decimal_comparisons {
+        let Some((op, loc)) = operands
+            .iter()
+            .flatten()
+            .find(|(op, _)| facts.is_decimal_text(*op, &opts.assigned))
+        else {
+            continue;
+        };
+        let what = match op {
+            DecimalOperand::Call(name) => format!("the result of `{name}`"),
+            DecimalOperand::Var(name) => format!("`{name}`, the result of a `dec_*` function,"),
+            DecimalOperand::Element(name) => {
+                format!("`{name}[...]`, the result of a `dec_*` function,")
+            }
+        };
+        diags.push(warning(
+            "W132",
+            format!(
+                "{what} is text, so it is compared as a string (\"40.00\" < \"5\", \"1.10\" is not \"1.1\"); compare decimals with `dec_cmp`, e.g. `dec_cmp(a, b) > 0`"
             ),
             *loc,
         ));
@@ -3441,6 +3562,26 @@ mod tests {
         assert!(message(&v, 1).contains("dec_cmp"));
         assert!(codes(&run(
             "{ t = dec_add(t, dec_mul($3, \"1.06\")) } END { print dec_round(t, 2), dec_add(t, -1) }"
+        ))
+        .is_empty());
+        // decimal text compared as a string
+        let v = run("dec_mul($2, $3) > 100 { print } { print 5 <= dec_add($2, 1), dec_add($2, 1) != $3 }");
+        assert_eq!(codes(&v), ["W132", "W132", "W132"]);
+        assert!(message(&v, 0).contains("the result of `dec_mul`"));
+        assert!(message(&v, 0).contains("`dec_cmp(a, b) > 0`"));
+        let v = run("{ t = dec_mul(\"40\", \"1.0\"); print (t > 5) }");
+        assert_eq!(codes(&v), ["W132"]);
+        assert!(message(&v, 0).starts_with("`t`, the result of a `dec_*` function,"));
+        let v = run("{ s[$1] = dec_add(s[$1], $2) } END { for (k in s) if (s[k] > \"100\") print k, dec_round(s[k], 2) }");
+        assert_eq!(codes(&v), ["W132"]);
+        assert!(message(&v, 0).starts_with("`s[...]`"));
+        // compared as decimals, as text on purpose, or kept with values that compare as numbers
+        assert!(codes(&run(
+            "{ t = dec_add(t, $2); if (dec_cmp(t, 5) > 0 || t == \"\" || t \"\" == $3 || t != \"5.00\") print dec_round(t, 2) }"
+        ))
+        .is_empty());
+        assert!(codes(&run(
+            "NR == 1 { t = $2 } { t = dec_add(t, $2) } t > 5 { print } { split($0, s); s[1] = dec_add(s[1], 1); print (s[2] > 5) }"
         ))
         .is_empty());
         let v = run("BEGIN { OFS = \"-\" }\n{ FS = \",\"; print $2 } { FS = \";\" }");

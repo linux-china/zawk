@@ -371,8 +371,9 @@ if you find that the following are a serious hindrance:
   `gsub(/a|ab/, "X")` turns `abab` into `XbXb` rather than `XX`. Ordering the
   alternatives longest first (`/xy|x/`) gives the same result in both.
 * *String comparisons* zawk follows Awk's rules: strings that come from input
-  (fields, `getline`, `split`, `ARGV`, `ENVIRON`, `-v` assignments) compare
-  numerically when both look like numbers, and other strings (constants,
+  (fields, `getline`, `split`, `ARGV`, `ENVIRON`, `-v` assignments, the results of
+  functions that parse text into an array, such as `from_json`) compare numerically
+  when both look like numbers, and other strings (constants,
   concatenations, results of string functions) compare as strings. Use
   `x ""` to force a string comparison and `x + 0` to force a numeric one.
 * *Null values and join points* Null values in zawk may occasionally be coerced

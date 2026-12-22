@@ -125,6 +125,7 @@ count characters); `file` is null for program text, and all location fields are 
 | W129 | (input file given) field compared with a number, but some sampled values are not numbers: those records compare as strings |
 | W130 | a `df_*` call returning a table nested in another in a main rule (`df_nrow(df_filter(d, ...))`): never freed, one table per record; keep the handle and `df_free` it |
 | W131 | a number with a fraction stored into a variable, array or function result that also holds strings (`if (c) x = "n/a"`, `return n ? s / n : "n/a"`, `row[1] = $1; row[2] = $2 * 1.08`): zawk keeps it as `CONVFMT` text (6 significant digits, `1234567.89` becomes `1234570`), gawk keeps the number; use separate variables/arrays for numbers and text, or store `sprintf("%.17g", x)` |
+| W132 | the result of a `dec_*` function compared with `<`, `>` or `==` (`dec_mul($2, $3) > 100`): it is text, so it compares as a string (`"40.00" < "5"`); use `dec_cmp(a, b) > 0` |
 | W201 | variable read but never set (pass `-v name=...` or declare it with `# @var name`) |
 | W202 | `printf`/`sprintf` format uses more arguments than given (missing ones are empty)|
 | W203 | `printf`/`sprintf` format uses fewer arguments than given (extra ones ignored)   |

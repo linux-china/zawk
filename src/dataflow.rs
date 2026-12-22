@@ -134,6 +134,9 @@ pub(crate) enum Key {
     VarVal(Variable),
     Slot(NumTy, Ty),
     Func(NumTy),
+    // The keys and values of the array returned by a function.
+    FuncKey(NumTy),
+    FuncVal(NumTy),
 }
 
 impl<T> From<&Reg<T>> for Key
@@ -182,6 +185,40 @@ pub(crate) mod boilerplate {
                 }
             }
             DropIter(..) | Loc(_) => {}
+        }
+        visit_array_results(inst, cur_fn_id, f);
+    }
+
+    /// The flow of the keys and values of arrays returned by functions, or joined by a phi node
+    /// (`c ? a : b`): they are references, so keys and values are shared both ways, as in a `Mov`.
+    pub(crate) fn visit_array_results(
+        inst: &HighLevel,
+        cur_fn_id: NumTy,
+        mut f: impl FnMut(/*dst*/ Key, /*src*/ Option<Key>),
+    ) {
+        use HighLevel::*;
+        let mut share = |(k1, v1): (Key, Key), (k2, v2): (Key, Key)| {
+            for (x, y) in [(k1, k2), (v1, v2)] {
+                f(x, Some(y));
+                f(y, Some(x));
+            }
+        };
+        let array = |reg: NumTy, ty: Ty| (Key::MapKey(reg, ty), Key::MapVal(reg, ty));
+        let result = |func: NumTy| (Key::FuncKey(func), Key::FuncVal(func));
+        match inst {
+            Call {
+                func_id,
+                dst_reg,
+                dst_ty,
+                ..
+            } if dst_ty.is_array() => share(array(*dst_reg, *dst_ty), result(*func_id)),
+            Ret(reg, ty) if ty.is_array() => share(result(cur_fn_id), array(*reg, *ty)),
+            Phi(reg, ty, preds) if ty.is_array() => {
+                for (_, pred_reg) in preds.iter() {
+                    share(array(*reg, *ty), array(*pred_reg, *ty));
+                }
+            }
+            _ => {}
         }
     }
 

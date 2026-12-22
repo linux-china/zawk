@@ -8,8 +8,10 @@
 //! compared as strings. This is what makes e.g. `$1 "" < $2 ""` compare as strings.
 //!
 //! "Strnum-ness" only flows through copies: assignments, phi nodes, array
-//! stores and loads, global variables, slots, function arguments and returns, and `min`/`max`,
-//! which return one of their arguments. Any other operation produces a plain string. The analysis
+//! stores and loads, global variables, slots, function arguments and returns, `min`/`max`, which
+//! return one of their arguments, and `uniq`, which returns values of its array. Functions that
+//! read or parse external text (`from_json`, `semver`, `words`, ...) produce strnums, as `split`
+//! does. Any other operation produces a plain string. The analysis
 //! is conservative where it is imprecise: numbers converted to strings are assumed to be strnums
 //! (such values compare numerically when they look like numbers, as numbers do), and array keys
 //! are plain strings, as in gawk.
@@ -108,6 +110,11 @@ impl StrnumAnalysis {
             } => {
                 self.dfa
                     .add_dep(Key::Reg(*dst_reg, *dst_ty), Key::Func(*func_id), ());
+                dataflow::boilerplate::visit_array_results(inst, cur_fn_id, |dst, src| {
+                    if let Some(src) = src {
+                        self.dfa.add_dep(dst, src, ())
+                    }
+                });
                 let params = &self.params[*func_id as usize];
                 for (&(arg, arg_ty), &(param, ty)) in args.iter().zip(params.iter()) {
                     debug_assert_eq!(arg_ty, ty);
@@ -131,6 +138,7 @@ impl StrnumAnalysis {
     }
 
     pub(crate) fn visit_ll(&mut self, inst: &Instr) {
+        use crate::bytecode::Accum;
         use Instr::*;
         match inst {
             GetColumn(dst, _)
@@ -190,6 +198,21 @@ impl StrnumAnalysis {
             | SqliteQuery(map, _, _, _)
             | MysqlQuery(map, _, _, _)
             | PgQuery(map, _, _, _) => self.add_map_vals(map),
+            // So are the parts of a text taken apart by a parsing function, as those of `split`.
+            Record(map, _)
+            | Message(map, _)
+            | SemVer(map, _)
+            | Path(map, _)
+            | DataUrl(map, _)
+            | Variant(map, _)
+            | Dejwt(map, _, _) => self.add_map_vals(map),
+            Tuple(map, _)
+            | ParseArray(map, _)
+            | Func(map, _)
+            | Shlex(map, _)
+            | Words(map, _)
+            | Lines(map, _)
+            | Chars(map, _) => self.add_map_vals(map),
             CmpStr { l, r, .. } => {
                 self.dfa.add_query(l);
                 self.dfa.add_query(r);
@@ -206,6 +229,13 @@ impl StrnumAnalysis {
                 self.dfa.add_query(Key::MapVal(*src, *src_ty));
                 self.dfa
                     .add_dep(Key::MapVal(*dst, *dst_ty), Key::MapVal(*src, *src_ty), ());
+            }
+            // The distinct values of `src`, unchanged.
+            Uniq(dst, src, _) => {
+                let (dst, dst_ty) = dst.reflect();
+                let (src, src_ty) = src.reflect();
+                self.dfa
+                    .add_dep(Key::MapVal(dst, dst_ty), Key::MapVal(src, src_ty), ());
             }
             AwkStrtonum(_, s, _) | TypeOfString(_, s, _) | NotStr(_, s, _) => {
                 self.dfa.add_query(s)

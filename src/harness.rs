@@ -1632,6 +1632,71 @@ END { print m, (m > 9), lo, (lo < 10) }"#,
         @input "10 9 0\n"
     );
 
+    // The parts of a text taken apart by a parsing function compare as numbers when they look like
+    // numbers, as those of `split` do ("10" < "9" as strings), are false when they look like zero
+    // and sort as numbers.
+    test_program!(
+        parsed_parts_are_strnums,
+        r#"function ver(s) { return semver(s) }
+function t(name, v, zero) { print name, typeof(v), (v > 9), (v < 9.5), (zero ? "T" : "F") }
+BEGIN {
+    m = ver("1.10.0"); print "semver", typeof(m["minor"]), (m["minor"] > 9), (m["patch"] ? "T" : "F")
+    m = record("p{x=10,y=0}"); print "record", typeof(m["x"]), (m["x"] > 9), (m["y"] ? "T" : "F")
+    m = message("p{x=10,y=0}(10)"); print "message", (m["x"] > 9), (m["_body"] > 9), (m["y"] ? "T" : "F")
+    m = path("/no/such/10"); print "path", typeof(m["file_stem"]), (m["file_stem"] > 9), (m["exists"] ? "T" : "F")
+    m = data_url("data:,10"); print "data_url", typeof(m["data"]), (m["data"] > 9)
+    m = variant("week(10)"); print "variant", typeof(m["value"]), (m["value"] > 9), typeof(m["name"])
+    a = tuple("(10,0,x)"); t("tuple", a[1], a[2]); print typeof(a[3]), (a[3] > 9)
+    a = parse_array("[10,0]"); t("parse_array", a[1], a[2])
+    a = func("g(10,0)"); t("func", a[1], a[2])
+    a = words("10 0"); t("words", a[1], a[2])
+    a = lines("10\n0"); t("lines", a[1], a[2])
+    a = shlex("10 0"); t("shlex", a[1], a[2])
+    a = chars("90"); print "chars", typeof(a[1]), (a[1] < 10), (a[2] ? "T" : "F")
+    a = words("10 9 100"); n = asort(a); print a[1], a[2], a[3]
+    # {"admin":false,"level":10}
+    m = dejwt("k", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhZG1pbiI6ZmFsc2UsImxldmVsIjoxMH0.-znhzKY9WTLRi_DLwiGMf3Z3ys-0Dyq2RQnvUeVPIXc")
+    print "dejwt", typeof(m["level"]), (m["level"] > 9), (m["admin"] ? "T" : "F")
+}"#,
+        "semver strnum 1 F\nrecord strnum 1 F\nmessage 1 1 F\npath strnum 1 F\ndata_url strnum 1\n\
+         variant strnum 1 string\ntuple strnum 1 0 F\nstring 1\nparse_array strnum 1 0 F\n\
+         func strnum 1 0 F\nwords strnum 1 0 F\nlines strnum 1 0 F\nshlex strnum 1 0 F\n\
+         chars strnum 1 F\n9 10 100\ndejwt strnum 1 F\n"
+    );
+
+    // An array returned by a function or chosen by a condition keeps what is known of its values:
+    // strnums, and the numbers of the fields read through it (which are the only ones split).
+    test_program!(
+        array_results_share_values,
+        r#"function parse_json(s) { return from_json(s) }
+function parts(s,  a) { split(s, a); return a }
+function consts(  a) { a[1] = "10"; a[2] = "0"; return a }
+function shared() { return g }
+function third(  a) { a[1] = 3; return a }
+{
+    m = parse_json("{\"n\":10}"); a = parts("10 0"); c = consts()
+    print (m["n"] > 9), (a[1] > 9), (a[2] ? "T" : "F"), (c[1] > 9), (c[2] ? "T" : "F")
+    b = parts("10 0"); d = NR ? a : b; if (NR > 1) e = a; else e = b
+    print (d[1] > 9), (e[1] > 9), (e[2] ? "T" : "F")
+    g["x"] = "s"; h = shared(); h["n"] = $5; print (g["n"] > 9)
+    t = third(); print "[" $(t[1]) "]"
+    p[1] = 2; q[1] = 4; u = NR ? p : q; print "[" $(u[1]) "]"
+}"#,
+        "1 1 F 0 T\n1 1 F\n1\n[c]\n[b]\n",
+        @input "a b c d 10\n"
+    );
+
+    // `uniq` returns values of its array: strnums only if the array may hold them.
+    test_program!(
+        uniq_keeps_strnums,
+        r#"BEGIN {
+    split("10 9 10 0", a); u = uniq(a); print length(u), typeof(u[3]), (u[3] > 9), (u[1] ? "T" : "F")
+    b[1] = "10"; b[2] = "0"; v = uniq(b); print length(v), typeof(v[2]), (v[2] > 9), (v[1] ? "T" : "F")
+    c[1] = 10; c[2] = 0; w = uniq(c); print length(w), typeof(w[2]), (w[2] > 9), (w[1] ? "T" : "F")
+}"#,
+        "3 strnum 1 F\n2 string 0 T\n2 number 1 F\n"
+    );
+
     // `length` takes an array chosen by a conditional (gawk does not), and an uninitialized branch
     // is "" there and in the arguments that keep all the digits of a number (see `uninit`). The
     // rest is in the compat case `03-uninit-conditional`.

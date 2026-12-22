@@ -11,7 +11,7 @@ A zawk program works with three kinds of values:
 
 | Type | What it is | `typeof(x)` |
 |------|------------|-------------|
-| **scalar** | a number or a string, converted into each other by Awk's rules; a string from the input (a field, `getline`, `split`) is a *strnum*, which compares numerically when it looks like a number | `"number"`, `"string"`, `"strnum"`, `"unassigned"` |
+| **scalar** | a number or a string, converted into each other by Awk's rules; a string from the input (a field, `getline`, `split`, the parts returned by `from_json`, `semver`, ...) is a *strnum*, which compares numerically when it looks like a number | `"number"`, `"string"`, `"strnum"`, `"unassigned"` |
 | **array** | an associative array from scalar keys to scalar values (`a[k] = v`, `for (k in a)`) | `"array"` |
 | **dataframe** | an in-memory table with named, typed columns (`int64`, `double`, `bool`, `string`), built and queried with the `df_*` functions | `"dataframe"` |
 

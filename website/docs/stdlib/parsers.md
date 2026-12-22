@@ -14,6 +14,14 @@ Use `var_dump(x)` (alias `pprint`) to look at the structure of any result on std
 zawk 'BEGIN { var_dump(semver("1.2.3-alpha.1+zstd.1.5.0")) }'
 ```
 
+The values are strings that behave like fields (*strnums*, see [Data Types](../data-type.md#strnum-strings-from-input)):
+one that looks like a number compares, sorts and is tested as a number.
+
+```awk
+semver("1.10.0")["minor"] > 9                      # 1 (10 > 9, not "10" < "9")
+if (path("app.log")["exists"]) print "found"       # exists is 0 or 1
+```
+
 ## URL
 
 `url(text)` returns `schema`, `user`, `password` (percent-decoded), `host`, `port`, `path`, `query` and `fragment`.

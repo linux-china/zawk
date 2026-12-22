@@ -145,5 +145,7 @@ zawk -i csv -H '
 - Pass fields or strings (their original text), not float expressions. A float argument is converted to its shortest
   round-trip text (not with `CONVFMT`), so `dec_add(x, 0)` with `x = 1234567.89` is `1234567.89`; but arithmetic before
   the call is binary floating point: `dec_add(0.1 + 0.2, 0)` is `0.30000000000000004`. Write
-  `dec_add(t, dec_mul($3, "1.06"))`, not `dec_add(t, $3 * 1.06)`; `zawk lint` warns about the latter (W123). Compare
-  amounts with `dec_cmp`, not `<`, when they have different scales or come from different sources.
+  `dec_add(t, dec_mul($3, "1.06"))`, not `dec_add(t, $3 * 1.06)`; `zawk lint` warns about the latter (W123).
+- The results are text, so compare them with `dec_cmp`, not with `<`, `>` or `==`: `dec_mul("40", "1.0") > 5` is false
+  (`"40.0" < "5"` as strings), and `if (dec_sub(a, b))` is true for `0.00`. Write `dec_cmp(t, 5) > 0`; `zawk lint` warns
+  about the comparison (W132).

@@ -1167,7 +1167,7 @@ pub(crate) static FUNCTION_DOCS: &[FunctionDoc] = &[
         "dec_cmp",
         DECIMAL,
         "dec_cmp(a: str, b: str) -> int",
-        "Compare two decimals: -1, 0 or 1 as a is less than, equal to or greater than b; 0 with a warning and ERRNO set on invalid input, so check it with `try dec_cmp(a, b) else ...` for dirty data.",
+        "Compare two decimals: -1, 0 or 1 as a is less than, equal to or greater than b (use it instead of `<`, `>` and `==`, which compare the text the dec_* functions return as strings); 0 with a warning and ERRNO set on invalid input, so check it with `try dec_cmp(a, b) else ...` for dirty data.",
         r#"dec_cmp("1.10", "1.1")"#,
     ),
     d(
