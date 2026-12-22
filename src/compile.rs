@@ -1324,7 +1324,13 @@ impl<'a, 'b> View<'a, 'b> {
         }
 
         let ((res_reg, res_ty), status) = if id.is_global(self.local_globals) {
-            (self.regs.globals[id], RegStatus::Global)
+            match self.regs.globals.get(id) {
+                Some(x) => (*x, RegStatus::Global),
+                // Type inference only sees statements, so a global that is only read as a branch
+                // condition (`if (DEBUG)`), and not assigned in any function that is called, has
+                // no type and no register. It is always null.
+                None => ((NULL_REG, Ty::Null), RegStatus::Local),
+            }
         } else {
             match self.frame.locals.get(id) {
                 Some(x) => (*x, RegStatus::Local),
