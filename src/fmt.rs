@@ -120,16 +120,13 @@ fn syntax_tree(text: &str) -> Result<String, String> {
 }
 
 /// A description of a statement, where an empty statement in a block (`x;;`, or the one the lexer
-/// adds in `{ x }}`) is left out, and a block of one statement is that statement.
+/// adds in `{ x }}`) is left out, as is a block of only such statements (`{ ; }`, formatted as
+/// `{}`), and a block of one statement is that statement.
 fn stmt(s: &ast::Stmt<&str>) -> String {
     use ast::Stmt::*;
     match s {
         Block(v) => {
-            let items: Vec<String> = v
-                .iter()
-                .filter(|s| !matches!(s, Block(v) if v.is_empty()))
-                .map(|s| stmt(s))
-                .collect();
+            let items: Vec<String> = v.iter().map(|s| stmt(s)).filter(|s| s != "{}").collect();
             match items.len() {
                 1 => items.into_iter().next().unwrap(),
                 _ => format!("{{{}}}", items.join("; ")),
@@ -754,6 +751,22 @@ mod tests {
                 "BEGIN{switch(x){case 1:print \"one\";break\ncase /a/: case \"b\":\ndefault: print}}"
             ),
             "BEGIN {\n    switch (x) {\n    case 1:\n        print \"one\"\n        break\n    case /a/:\n    case \"b\":\n    default:\n        print\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn blocks_of_empty_statements() {
+        assert_eq!(
+            fmt("BEGIN { x = 1; { ; } }"),
+            "BEGIN {\n    x = 1\n    {}\n}\n"
+        );
+        assert_eq!(
+            fmt("{ { ;; { ; } } if (x) { { ; } y = 1 } else { ; } }"),
+            "{\n    {\n        {}\n    }\n    if (x) {\n        {}\n        y = 1\n    } else {}\n}\n"
+        );
+        assert_eq!(
+            fmt("{ switch (x) { case 1: { ; } break } }"),
+            "{\n    switch (x) {\n    case 1:\n        {}\n        break\n    }\n}\n"
         );
     }
 
