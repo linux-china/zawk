@@ -2854,8 +2854,9 @@ where
     }
 
     /// Converts `e`, which is read as a string. An uninitialized tracked variable, or a missing
-    /// element of a tracked array, is "" rather than "0". With `conv` (`OfmtStr` or `ExactStr`),
-    /// numbers are converted to strings by that builtin instead of with CONVFMT.
+    /// element of a tracked array, is "" rather than "0", also as a branch of a conditional. With
+    /// `conv` (`OfmtStr` or `ExactStr`), numbers are converted to strings by that builtin instead
+    /// of with CONVFMT.
     fn convert_str_operand<'c>(
         &mut self,
         e: &'c Expr<'c, 'b, I>,
@@ -2876,7 +2877,79 @@ where
                 let v = self.lower_to_val(PrimExpr::Index(arr_v, ix_v), next)?;
                 return self.str_or_empty(assigned, v, conv, next);
             }
+        if let Expr::ITE(c, t, f) = e
+            && self.may_read_uninit(e) {
+                let res = self.fresh_local();
+                self.ctx.may_rename.push(res);
+                let tcase = self.str_branch(t, res, conv)?;
+                let fcase = self.str_branch(f, res, conv)?;
+                let next = self.do_condition(c, tcase, Some(fcase), current_open)?;
+                return Ok((next, PrimVal::Var(res)));
+            }
         self.convert_val(e, current_open)
+    }
+
+    /// A block that assigns `e`, a branch of a conditional read as a string, to `res` (see
+    /// `convert_str_operand`). The branches of a conditional have one static type: if both were
+    /// numbers, or one had no type (a variable that is never assigned), an uninitialized value
+    /// would read as 0. So a branch that may be uninitialized is converted to a string here.
+    fn str_branch<'c>(
+        &mut self,
+        e: &'c Expr<'c, 'b, I>,
+        res: Ident,
+        conv: Option<builtins::Function>,
+    ) -> Result<(NodeIx /*start*/, NodeIx /*end*/)> {
+        use builtins::Function::Binop;
+        let start = self.f.cfg.add_node(Default::default());
+        let (end, v) = self.convert_str_operand(e, start, conv)?;
+        let v = match conv {
+            Some(conv) => PrimExpr::CallBuiltin(conv, smallvec![v]),
+            // `v ""` is `v` as a string.
+            None if self.may_read_uninit(e) => PrimExpr::CallBuiltin(
+                Binop(ast::Binop::Concat),
+                smallvec![v, PrimVal::StrLit(b"")],
+            ),
+            None => PrimExpr::Val(v),
+        };
+        self.add_stmt(end, PrimStmt::AsgnVar(res, v))?;
+        Ok((start, end))
+    }
+
+    /// Whether `e` may have the uninitialized value, judging by its form alone: a variable, an
+    /// array element or the result of a user-defined function may, also as a branch of a
+    /// conditional.
+    fn may_read_uninit<'c>(&self, e: &'c Expr<'c, 'b, I>) -> bool {
+        match e {
+            Expr::Var(x) => builtins::Variable::try_from(x.clone()).is_err(),
+            Expr::Call(Either::Left(f), _) => self
+                .func_table
+                .contains_key(&FunctionName::Named(f.clone())),
+            Expr::Index(..) | Expr::Assign(..) | Expr::Nullish(..) | Expr::Try(..) => true,
+            Expr::ITE(_, t, f) => self.may_read_uninit(t) || self.may_read_uninit(f),
+            _ => false,
+        }
+    }
+
+    /// Whether `e` may be an array, as in `length(c ? a : b)`. The branches of a conditional are
+    /// either all arrays or all scalars.
+    fn may_be_array<'c>(&self, e: &'c Expr<'c, 'b, I>) -> bool {
+        match e {
+            Expr::ITE(_, t, f) => self.may_be_array(t) && self.may_be_array(f),
+            Expr::Var(x) => {
+                self.f.args_map.contains_key(x)
+                    || builtins::Variable::try_from(x.clone()).is_ok()
+                    || self.ctx.uninit.arrays.contains(x)
+            }
+            Expr::Call(Either::Left(f), _)
+                if self
+                    .func_table
+                    .contains_key(&FunctionName::Named(f.clone())) =>
+            {
+                self.ctx.uninit.arrays.contains(f)
+            }
+            Expr::Call(..) | Expr::Assign(..) | Expr::Nullish(..) | Expr::Try(..) => true,
+            _ => false,
+        }
     }
 
     /// `typeof(e)`, for the cases where the answer depends on the state at runtime (as in gawk):
@@ -3852,7 +3925,11 @@ where
             let (next, v) = if key_arg && i == 1 {
                 self.convert_index(a, open, /*in_cond=*/ false)?
             } else if matches!(bi, Either::Right(builtins::Function::Length)) {
-                self.convert_str_operand(a, open, /*conv=*/ None)?
+                if matches!(a, Expr::ITE(..)) && self.may_be_array(a) {
+                    self.convert_val(a, open)?
+                } else {
+                    self.convert_str_operand(a, open, /*conv=*/ None)?
+                }
             } else if matches!(&bi, Either::Right(f)
                 if !matches!(a, Expr::PatLit(_)) && uninit::builtin_str_arg(*f, args, i))
             {

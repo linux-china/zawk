@@ -1632,6 +1632,28 @@ END { print m, (m > 9), lo, (lo < 10) }"#,
         @input "10 9 0\n"
     );
 
+    // `length` takes an array chosen by a conditional (gawk does not), and an uninitialized branch
+    // is "" there and in the arguments that keep all the digits of a number (see `uninit`). The
+    // rest is in the compat case `03-uninit-conditional`.
+    test_program!(
+        conditional_read_as_string,
+        r#"function pick(c, p, q) { return length(c ? p : q) }
+function none(c) { if (c) return 1 }
+function fill(p, n) { for (; n > 0; n--) p[n] = n }
+function arr(c) { return c ? from_json("[1,2]") : from_json("[7]") }
+BEGIN {
+    n = split("x y z", a); split("p", b); fill(d, 4); fill(e, 5); j = arr(0)
+    print length(n ? a : b), length(n ? b : a), pick(1, a, b), pick(0, a, b)
+    print length(n ? from_json("[1,2]") : b), length(n ? "abc" : u), length(n ? u : 10), length(n ? none(0) : 10)
+    print length(n ? d : e), length(n ? e : d), length(n ? j : arr(1)), length(n ? arr(1) : j)
+    print length(n ? none(0) : v), length(n ? v : none(0)), length(n ? v : w), length(n ? u : v)
+    print json_set("{}", "a", (n ? 1234567.89 : u)), json_set("{}", "a", (n ? u : 1234567.89))
+    print "[" match (n) { 3 => u, _ => 1 } "]"
+    u = 5; print length(n ? u : 10), "[" (n ? u : 10) "]"
+}"#,
+        "3 1 3 1\n2 3 0 0\n4 5 1 2\n0 0 0 0\n{\"a\":1234567.89} {\"a\":\"\"}\n[]\n1 [5]\n"
+    );
+
     // A number passed to a DataFrame function, as `json_set`'s value or to `row_hash` keeps all
     // its digits (CONVFMT's `%.6g` made 1234567.89 1.23457e+06), whatever CONVFMT is.
     test_program!(

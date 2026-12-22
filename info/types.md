@@ -363,7 +363,8 @@ value is `""` wherever it is read as a string: by print and concatenation, in a
 comparison with a string, on the left of `~` / `!~`, as a builtin argument that
 takes a string (`toupper`, `substr`, `index`, `split`, `sub`, ...), as a `%s`
 argument of `printf` / `sprintf` with a literal format, and (for an array
-element) as an array subscript, `b[a[k]]`.
+element) as an array subscript, `b[a[k]]`. The same holds for each branch of a
+conditional read as a string: `print (c ? 1 : x)`.
 
 A few cases still read as `0`:
 
@@ -371,6 +372,7 @@ A few cases still read as `0`:
 function g(s) { return s "|" } BEGIN { if (0) u = 1; print g(u) }  # 0|  (gawk: |)
 BEGIN { if (0) u = 1; b[u] = 1; for (k in b) print "[" k "]" }     # [0] (gawk: [])
 BEGIN { if (0) u = 1; fmt = "%s\n"; printf fmt, u }                 # 0   (gawk: empty)
+BEGIN { if (0) u = 1; s = ""; print ((0 ? 1 : u) == s) }           # 0   (gawk: 1)
 ```
 
 - a value passed to a user-defined function (function parameters are not
@@ -378,7 +380,11 @@ BEGIN { if (0) u = 1; fmt = "%s\n"; printf fmt, u }                 # 0   (gawk:
 - a numeric variable used as a subscript: subscripts such as `a[i]` stay
   integers, so that integer-keyed arrays stay fast;
 - a `printf` / `sprintf` format that is not a string literal, or that uses
-  positional arguments (`%1$s`).
+  positional arguments (`%1$s`);
+- a branch of a conditional `c ? t : f` used as a subscript, as the value of a
+  `switch`, or compared with anything but a string literal or a concatenation.
+  For the last two, assign it to a variable first (`v = c ? 1 : u`, then
+  `v == s`).
 
 A name is either an array or a scalar for the whole program. zawk decides this
 at compile time from every use of the name, without regard to which uses can

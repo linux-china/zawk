@@ -45,6 +45,8 @@ pub(crate) struct Uninit<I> {
     /// globals). gawk's `typeof` reports a variable that was never read as "untyped" rather
     /// than "unassigned"; zawk approximates "before the call" with "anywhere in the program".
     pub scalar_refs: HashSet<(Option<I>, I)>,
+    /// Global variables that may hold an array, and user-defined functions that may return one.
+    pub arrays: HashSet<I>,
 }
 
 impl<I> Default for Uninit<I> {
@@ -54,6 +56,7 @@ impl<I> Default for Uninit<I> {
             maps: Default::default(),
             funcs: Default::default(),
             scalar_refs: Default::default(),
+            arrays: Default::default(),
         }
     }
 }
@@ -62,7 +65,8 @@ impl<I> Default for Uninit<I> {
 /// compared with a string (a string literal or a concatenation), and the left side of `~`. The
 /// arguments of print, of length() and of other builtins taking strings (see
 /// [`builtin_str_arg`]), the `%s` arguments of printf and sprintf, and array elements used as
-/// subscripts are also read as strings.
+/// subscripts are also read as strings. So are the branches of a conditional `c ? t : f` read as
+/// a string (except as a subscript).
 pub(crate) fn string_operands<'a, 'b, I>(
     e: &'a Expr<'a, 'b, I>,
 ) -> (Option<&'a Expr<'a, 'b, I>>, Option<&'a Expr<'a, 'b, I>>) {
@@ -196,7 +200,8 @@ fn numeric_builtin(f: Function) -> bool {
 
 /// The values `e` may have: the branches of a conditional `c ? t : f`, recursively, or `e`
 /// itself. `x = c ? t : f` and `return c ? t : f` are converted as `c ? (x = t) : (x = f)` and
-/// `if (c) return t; else return f` when they record a flag (see `cfg`).
+/// `if (c) return t; else return f` when they record a flag, and `c ? t : f` read as a string
+/// converts each branch to a string (see `cfg`).
 fn ite_leaves<'a, 'b, I>(e: &'a Expr<'a, 'b, I>, out: &mut Vec<&'a Expr<'a, 'b, I>>) {
     match e {
         Expr::ITE(_, t, f) => {
@@ -322,8 +327,12 @@ where
         }
     }
 
+    /// `e` is read as a string, as is each branch when it is a conditional.
     fn string_read(&mut self, e: &'a Expr<'a, 'b, I>, params: &'a [I]) {
-        if let Some(v) = self.global_var(e, params) {
+        if let Expr::ITE(_, t, f) = e {
+            self.string_read(t, params);
+            self.string_read(f, params);
+        } else if let Some(v) = self.global_var(e, params) {
             self.str_vars.insert(v);
         } else if let Some(m) = self.global_map(e, params) {
             self.str_maps.insert(m);
@@ -390,11 +399,11 @@ where
         for operand in [l, r].into_iter().flatten() {
             self.string_read(operand, params);
         }
-        // Array elements compared with a possible string are left alone: their reads are not
-        // guarded (see `cfg::uninit_cmp`).
+        // Array elements and conditionals compared with a possible string are left alone: their
+        // reads are not guarded (see `cfg::uninit_cmp`).
         let (l, r) = uninit_cmp_operands(e);
         for operand in [l, r].into_iter().flatten() {
-            if !matches!(operand, Index(..)) {
+            if !matches!(operand, Index(..) | ITE(..)) {
                 self.string_read(operand, params);
             }
         }
@@ -878,11 +887,25 @@ where
             (d.name.clone(), I::from(flag))
         })
         .collect();
+    // Variables used as arrays, assigned a value that may be one, or passed to a function that may
+    // fill them (see `bad_maps`), and functions returning a value that may be one.
+    let array_funcs = a
+        .returns
+        .iter()
+        .filter(|(_, e, params)| !a.is_num(e, params) && !a.is_scalar(e, params))
+        .map(|(f, ..)| f);
+    let arrays = (a.array_vars.iter())
+        .chain(a.nonscalar_vars.iter())
+        .chain(a.bad_maps.iter())
+        .chain(array_funcs)
+        .cloned()
+        .collect();
     Uninit {
         vars,
         maps,
         funcs,
         scalar_refs: a.scalar_refs,
+        arrays,
     }
 }
 
@@ -941,6 +964,15 @@ mod tests {
             (r#"function g2() { return gv } function get() { return g2() } BEGIN { print "[" get() "]"; gv = 3 }"#, &["gv"], none, &["g2", "get"]),
             // ... or by a branch of a conditional.
             (r#"function get(c) { return c ? 1 : gv } BEGIN { print "[" get(0) "]"; gv = 3 }"#, &["gv"], none, &["get"]),
+            // Each branch of a conditional read as a string is.
+            (r#"BEGIN { print "[" (0 ? 1 : x) "]"; x = 1 }"#, &["x"], none, none),
+            (r#"BEGIN { print (0 ? 1 : 0 ? x : y); x = 1; y = 2 }"#, &["x", "y"], none, none),
+            (r#"BEGIN { printf "%s %d", (0 ? 1 : x), (0 ? 1 : y); x = 1; y = 2 }"#, &["x"], none, none),
+            (r#"{ print $1, (c[$1] ? c[$1] : m); m = 3; c[$1] = 1 }"#, &["m"], &["c"], none),
+            (r#"function h(c) { if (c) return 1 } BEGIN { print length(0 ? 1 : h(0)) }"#, none, none, &["h"]),
+            // ... but not when it is only read as a number, or compared with a possible string.
+            (r#"BEGIN { print (0 ? 1 : x) + 1; x = 1 }"#, none, none, none),
+            (r#"{ print ((0 ? 1 : x) == $1); x = 1 }"#, none, none, none),
             // An element of a global array returned by such a function.
             (r#"function g() { return arr["k"] } BEGIN { print "[" g() "]"; arr["k"] = 1 }"#, none, &["arr"], &["g"]),
             (r#"function g(k) { return arr[k] } BEGIN { print "[" g("k") "]"; arr["k"] = 1 }"#, none, &["arr"], &["g"]),
