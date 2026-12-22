@@ -94,3 +94,5 @@ Notes:
 - `Z` is the alias of `target/release/zawk`
 - DO NOT use `--release` option for `cargo test`
 - DO NOT use `f` or `r` as function name for test, and it's reserved for f-string.
+
+Hardware is not good enough in the host, and no docker installed. Just compile and run single test, and don't run integration test on the host.
